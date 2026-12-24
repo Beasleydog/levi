@@ -467,8 +467,13 @@ impl Game {
                 self.plan([Do::Wait(0.15), Do::Hide(45.0)]);
             }
             Cmd::PhotoNow => {
-                self.up();
-                self.photo_in = 0.0;
+                // asked for by name, so it doesn't wait for a good moment
+                if self.has_photos {
+                    self.photo_in = self.s.settings.photo_minutes * 60.0;
+                    self.up();
+                    self.clear();
+                    self.idea("photo");
+                }
             }
             Cmd::PhotoMode => self.snap = true,
             Cmd::Quit => {}
@@ -491,6 +496,17 @@ impl Game {
                 for i in catalog::ITEMS {
                     self.s.owned.entry(i.id.into()).or_insert(1);
                 }
+            }
+            // mouse x y seconds down; x and y can be "levi" or a toy's name
+            "mouse" => {
+                let f: Vec<&str> = v.split(' ').collect();
+                let n = |i: usize| f.get(i).and_then(|x| x.parse::<f32>().ok());
+                let at = match n(0) {
+                    Some(x) => Vec2::new(x, n(1).unwrap_or(0.0)),
+                    None if f[0] == "levi" => self.w.to_screen(self.l.body.joint(b::SPINE)),
+                    None => self.w.find(f[0]).and_then(|i| self.w.get(i)).map_or(self.w.cursor, |t| self.w.to_screen(t.pos)),
+                };
+                crate::win::fake((at.x, at.y), n(2).unwrap_or(0.0), n(3) == Some(1.0));
             }
             "present" => self.present_in = 0.0,
             "throw" => {

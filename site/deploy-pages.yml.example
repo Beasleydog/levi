@@ -1,0 +1,34 @@
+# Example only. To use it: copy to .github/workflows/pages.yml, then in the repo's
+# Settings > Pages choose "GitHub Actions" as the source. It publishes the site/ folder.
+# (Pages on a private repo needs a paid GitHub plan.)
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rm -f site/*.example
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

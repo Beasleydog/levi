@@ -275,7 +275,7 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
     let n = if reel { std::env::var("FRAMES").ok().and_then(|f| f.parse().ok()).unwrap_or(120) } else { 16 };
     let (w, h) = (400u32, 300u32);
     let mut sheet = if reel { Sheet::new(960, 600) } else { Sheet::new(1600, 1200) };
-    let eye = g.w.to_screen(Vec3::new(g.l.body.pos.x, 0.45, g.l.body.pos.y));
+    let mut eye = g.w.to_screen(Vec3::new(g.l.body.pos.x, 0.45, g.l.body.pos.y));
     for i in 0..n {
         // Round cumulative time, so .0333 is two physics ticks, not one.
         let frame = |n: u32| (n as f32 * gap * 60.0).round() as u32;
@@ -318,6 +318,8 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
             rects.push(app::puff_quads(&g.w, p, &r, &mut s));
         }
         if reel {
+            // the camera drifts after him
+            eye += (g.w.to_screen(Vec3::new(bd.pos.x, 0.45, bd.pos.y)) - eye) * 0.07;
             let q = RECT { left: eye.x as i32 - 480, top: eye.y as i32 - 300, right: eye.x as i32 + 480, bottom: eye.y as i32 + 300 };
             r.draw(q, g.w.ppu, &s, &bd.solved.skin).unwrap();
 

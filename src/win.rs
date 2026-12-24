@@ -402,7 +402,32 @@ pub fn locked() -> bool {
     }
 }
 
+/// A pretend mouse for checks, so they never touch the real one: from, to, since, seconds.
+pub struct Fake {
+    pub path: ((f32, f32), (f32, f32)),
+    pub since: std::time::Instant,
+    pub secs: f32,
+    pub down: bool,
+}
+pub static FAKE: std::sync::Mutex<Option<Fake>> = std::sync::Mutex::new(None);
+/// Slide the pretend mouse somewhere, holding the button on the way if `down`.
+pub fn fake(to: (f32, f32), secs: f32, down: bool) {
+    let c = cursor();
+    let mut f = FAKE.lock().unwrap();
+    let from = f.as_ref().map_or(to, |_| (c.0 as f32, c.1 as f32));
+    let was = f.as_ref().is_some_and(|f| f.down);
+    *f = Some(Fake { path: (from, to), since: std::time::Instant::now(), secs, down });
+    if was != down {
+        push(if down { Ev::Press } else { Ev::Release });
+    }
+}
+
 pub fn cursor() -> (i32, i32) {
+    if let Some(f) = &*FAKE.lock().unwrap() {
+        let k = (f.since.elapsed().as_secs_f32() / f.secs.max(0.001)).min(1.0);
+        let (a, b) = f.path;
+        return ((a.0 + (b.0 - a.0) * k) as i32, (a.1 + (b.1 - a.1) * k) as i32);
+    }
     let mut p = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut p);
@@ -411,12 +436,19 @@ pub fn cursor() -> (i32, i32) {
 }
 /// Is the main mouse button held (whichever hand it's set up for)?
 pub fn button_down() -> bool {
+    if let Some(f) = &*FAKE.lock().unwrap() {
+        return f.down;
+    }
     unsafe {
         let k = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
         GetAsyncKeyState(k.0 as i32) < 0
     }
 }
 pub fn set_cursor(x: i32, y: i32) {
+    if let Some(f) = &mut *FAKE.lock().unwrap() {
+        f.path = ((x as f32, y as f32), (x as f32, y as f32));
+        return;
+    }
     unsafe {
         let _ = SetCursorPos(x, y);
     }
