@@ -57,6 +57,7 @@ pub fn levi_scene(b: &Body, wear: &[(&'static str, [f32; 3])], shells: u32) -> S
     let mut d = Draw::new("levi", b.model());
     d.skinned = true;
     d.shells = shells;
+    d.coat = wear.iter().any(|w| matches!(w.0, "sweater" | "raincoat"));
     s.draws.push(d);
     for &(m, tint) in wear {
         let mut d = Draw::new(m, b.model());
@@ -74,7 +75,7 @@ pub fn shot(path: &str, what: &str) {
         let (sp, cp) = cam();
         let (cx, cy) = (b.pos.x * ppu, b.pos.y * ppu * sp - 0.42 * ppu * cp);
         let rect = RECT { left: cx as i32 - w as i32 / 2, top: cy as i32 - h as i32 / 2, right: cx as i32 + w as i32 / 2, bottom: cy as i32 + h as i32 / 2 };
-        r.draw(rect, ppu, &levi_scene(b, wear, 14), &b.solved.skin).unwrap();
+        r.draw(rect, ppu, &levi_scene(b, wear, 18), &b.solved.skin).unwrap();
         r.read(w, h)
     }
     let mut sheet = Sheet::new(1600, 1000);
@@ -107,7 +108,7 @@ pub fn shot(path: &str, what: &str) {
                     let ppu = 900.0;
                     let (cx, cy) = (h.x * ppu, h.z * ppu * sp - (h.y + 0.02) * ppu * cp);
                     let rect = RECT { left: cx as i32 - 265, top: cy as i32 - 250, right: cx as i32 + 265, bottom: cy as i32 + 250 };
-                    r.draw(rect, ppu, &levi_scene(&b, &collar, 14), &b.solved.skin).unwrap();
+                    r.draw(rect, ppu, &levi_scene(&b, &collar, 18), &b.solved.skin).unwrap();
                     sheet.paste(i as u32 * 533, j as u32 * 500, 530, 500, &r.read(530, 500));
                 }
             }
@@ -139,7 +140,7 @@ pub fn shot(path: &str, what: &str) {
             let ppu = 1000.0;
             let (cx, cy) = (h.x * ppu + 30.0, h.z * ppu * sp - (h.y + 0.03) * ppu * cp);
             let rect = RECT { left: cx as i32 - 256, top: cy as i32 - 256, right: cx as i32 + 256, bottom: cy as i32 + 256 };
-            r.draw(rect, ppu, &levi_scene(&b, &collar, 16), &b.solved.skin).unwrap();
+            r.draw(rect, ppu, &levi_scene(&b, &collar, 18), &b.solved.skin).unwrap();
             std::fs::write(path, crate::photos::png(512, 512, &r.read(512, 512))).unwrap();
             return;
         }

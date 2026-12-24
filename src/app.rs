@@ -66,6 +66,7 @@ pub fn levi_draws(body: &crate::body::Body, wear: &[(&'static str, [f32; 3])], s
     let mut d = Draw::new("levi", body.model());
     d.skinned = true;
     d.shells = shells;
+    d.coat = wear.iter().any(|w| matches!(w.0, "sweater" | "raincoat"));
     d.wet = wet;
     out.draws.push(d);
     for &(m, tint) in wear {
@@ -495,6 +496,8 @@ impl App {
             Ev::Displays => self.displays(),
             Ev::Taskbar => self.wins.tray(true, "Levi"),
             Ev::Cmd(Cmd::Quit) | Ev::Quit => return false,
+            // checks only: hide without waiting for a full screen window
+            Ev::Cmd(Cmd::Dev(d)) if d == "hide" && std::env::var_os("LEVI_DATA").is_some() => self.hide_until = Some(Instant::now() + Duration::from_secs(12)),
             Ev::Cmd(c) => {
                 if let Cmd::Settings(s) = &c {
                     if s.autostart != self.g.s.settings.autostart {
@@ -816,7 +819,7 @@ impl App {
                 self.g.w.thing_scene(t, &mut s);
                 rect = union(rect, self.g.w.thing_rect(t));
             }
-            let shells = if ppu > 220.0 { 14 } else { 11 };
+            let shells = if ppu > 220.0 { 18 } else { 14 };
             levi_draws(bd, &wearing(&self.g.s), shells, self.g.l.wet, &mut s);
             self.r.draw(rect, ppu, &s, &bd.solved.skin)?;
             self.scene = s;

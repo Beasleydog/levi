@@ -12,7 +12,6 @@ try:
     send('PutAllAway'); dev('mouse 900 500 0 0')
     for n,c in [('wander','do wander'),('zoom','do zoom'),('chase','do chase'),('sit','do sit'),('nap','do nap')]:
         dev(c); time.sleep(4 if n=='nap' else .7); m(n); print(doing())
-    f=subprocess.Popen([sys.executable,'-c',"import tkinter as t;r=t.Tk();r.attributes('-fullscreen',1,'-topmost',1);r.configure(bg='#202020');r.after(13000,r.destroy);r.after(100,r.focus_force);r.mainloop()"])
-    time.sleep(4.5); m('hidden',6); print(); f.wait(); time.sleep(2.5); m('back',4); print(doing())
+    dev('hide'); time.sleep(3); m('hidden',6); print(); time.sleep(5); m('back',4); print(doing())
 finally:
     subprocess.run([L,'--quit'],env=env); print('exit',p.wait(6))

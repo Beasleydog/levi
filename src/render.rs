@@ -98,12 +98,14 @@ pub struct Draw {
     pub skinned: bool,
     /// layers of fur
     pub shells: u32,
+    /// something snug over his body
+    pub coat: bool,
     pub wet: f32,
 }
 
 impl Draw {
     pub fn new(mesh: &'static str, model: Mat4) -> Draw {
-        Draw { mesh, model, tint: [1.0; 3], alpha: 1.0, skinned: false, shells: 0, wet: 0.0 }
+        Draw { mesh, model, tint: [1.0; 3], alpha: 1.0, skinned: false, shells: 0, coat: false, wet: 0.0 }
     }
 }
 
@@ -419,7 +421,7 @@ impl Renderer {
             c.OMSetDepthStencilState(&self.depth_on, 0);
             for d in &scene.draws {
                 let Some(m) = self.meshes.get(d.mesh) else { continue };
-                self.fill(&self.cbs[1], &[ObjCb { model: d.model, tint: [d.tint[0], d.tint[1], d.tint[2], 1.0], opt: [d.skinned as u8 as f32, d.shells as f32, d.alpha, d.wet] }]);
+                self.fill(&self.cbs[1], &[ObjCb { model: d.model, tint: [d.tint[0], d.tint[1], d.tint[2], !d.coat as u8 as f32], opt: [d.skinned as u8 as f32, d.shells as f32, d.alpha, d.wet] }]);
                 c.IASetVertexBuffers(0, 1, Some(&Some(m.vb.clone())), Some(&32), Some(&0));
                 c.IASetIndexBuffer(&m.ib, DXGI_FORMAT_R16_UINT, 0);
                 c.DrawIndexedInstanced(m.n, d.shells + 1, 0, 0, 0);

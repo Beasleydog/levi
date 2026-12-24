@@ -11,7 +11,15 @@ VO vs(VI i, uint shell : SV_InstanceID) {
     VO o; float3 n = i.n.xyz; float3 p = i.p;
     float h = opt.y > 0 ? shell / opt.y : 0;
     float3 rn = normalize(n);
-    p += rn * h * i.m.x * .034;
+    // long where it's long, still short round the eyes and nose; pressed flat under a coat (tint.w = 0)
+    float fur = i.m.x * (.030 + .044 * i.m.x);
+    if (tint.w < .5 && i.p.y > .30 && i.p.y < .78 && i.p.z > -.40 && i.p.z < .40) fur = min(fur, .022);
+    // shorter where his tag and bandana hang, and trimmed above the eyes so he looks out from under it kindly
+    float bib = length((i.p - float3(0, .565, .36)) * float3(1, .8, 1));
+    fur = min(fur, .024 + .30 * max(0, bib - .10));
+    float brow = length(float3(abs(i.p.x), i.p.yz) - float3(.072, .872, .415));
+    fur = min(fur, .010 + .26 * max(0, brow - .035));
+    p += rn * h * fur;
     if (opt.x > 0) {
         float3 q = 0, qn = 0;
         [unroll] for (int k = 0; k < 4; k++) {
@@ -21,7 +29,7 @@ VO vs(VI i, uint shell : SV_InstanceID) {
             qn += w * float3(dot(bones[b].xyz, n), dot(bones[b + 1].xyz, n), dot(bones[b + 2].xyz, n));
         }
         p = q; n = qn;
-        p.y -= h * i.m.x * .008;     // hair hangs a little
+        p.y -= h * h * fur * .32;     // hair hangs a little
     }
     float4 wp = mul(model, float4(p, 1));
     o.pos = mul(vp, wp);
@@ -44,14 +52,16 @@ float4 ps(VO i) : SV_Target {
     float strand = 1;
     if (i.h > 0) {
         if (i.m.x < .05) discard;
-        // hair by hair: a jittered dot in each little cell, winding round as it climbs
-        float3 q = i.rest * 105;
-        float a = i.h * 4.5 + dot(floor(q * .25), float3(1.7, 2.3, 3.1));
-        q += float3(cos(a), sin(a * .8), sin(a)) * i.h * .75;
+        // hair by hair: a jittered dot in each little cell, winding round as it climbs.
+        // Neighbours lean together into curls, and some curls stick out further than others
+        float3 t = floor(i.rest * 23 + .35 * sin(i.rest.yzx * 61)), k = hash3(t + 17.0);
+        float3 q = i.rest * 78;
+        float a = i.h * 3.6 + k.x * 6.28;
+        q += float3(cos(a), sin(a), sin(a + 1.6)) * i.h * .85;
         float3 c = floor(q), f = q - c, r = hash3(c + 91.0);
-        float d = length(f - (.3 + .4 * r));
-        float reach = .35 + .65 * r.x;
-        if (i.h > reach || d > .60 * (1 - i.h / reach * .75)) discard;
+        float d = length(f - (.35 + .3 * r));
+        float reach = (.55 + .45 * k.y) * (.6 + .4 * r.x);
+        if (i.h > reach || d > .68 * (1 - pow(i.h / reach, 2) * .6)) discard;
         strand = .55 + .75 * i.h + .35 * (r.y - .5);
     } else if (i.m.x > .5 && opt.y > 0) strand = .55;      // dark roots between the hairs
     col *= strand;
