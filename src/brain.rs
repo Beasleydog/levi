@@ -97,6 +97,9 @@ pub struct Levi {
     look: Option<(Vec2, f32)>,
     idle: f32,
     last_idea: &'static str,
+    voiced: Option<std::mem::Discriminant<Do>>,
+    next_noise: f32,
+    puffed: f32,
     course: Option<f32>,
     zed: f32,
     scratch: f32,
@@ -140,7 +143,7 @@ fn yaw_to(from: Vec2, to: Vec2) -> f32 {
 
 impl Levi {
     pub fn new(at: Vec2) -> Levi {
-        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, perch: None, hiding: None, mouth: None, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0 }
+        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, perch: None, hiding: None, mouth: None, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0 }
     }
     pub fn head(&self) -> Vec3 {
         self.body.joint(b::HEAD) + Vec3::Y * 0.2
@@ -384,11 +387,14 @@ impl Game {
 
     pub fn reward(&mut self, stat: Stat, base: u32) {
         let base = if stat == Stat::Dig && self.s.wearing.contains_key("backpack") { base + 2 } else { base };
+        let goals = self.s.goals.iter().filter(|g| g.paid).count();
         let n = self.s.did(stat, base);
         self.s.bond = (self.s.bond + 0.0025).min(1.0);
         let at = self.l.head();
         self.w.coins(at, n);
-        if n > 0 {
+        if self.s.goals.iter().filter(|g| g.paid).count() > goals {
+            self.snd.push(Snd::Cheer);
+        } else if n > 0 {
             self.snd.push(Snd::Coin);
         }
         self.dirty = true;
@@ -399,7 +405,7 @@ impl Game {
         match c {
             Cmd::Buy(id) => {
                 if self.s.buy(&id, self.clock.1).is_ok() {
-                    self.snd.push(Snd::Coin);
+                    self.snd.push(Snd::Buy);
                     let k = catalog::get(&id).unwrap();
                     match k.cat {
                         Cat::Wear => {
@@ -808,13 +814,48 @@ impl Game {
                 self.l.mouth = None;
             }
         }
+        self.l.puffed = if self.l.body.vel.length() > 2.2 { self.l.puffed + dt } else { (self.l.puffed - dt * 0.1).max(0.0) };
         let solid = !self.l.held && !self.l.hidden && self.l.perch.is_none() && self.l.mouth.is_none() && !matches!(self.l.todo.front(), Some(Do::Fetch(..) | Do::Take(_) | Do::Eat(..)));
         let (pos, y, yaw) = (self.l.body.pos, self.l.body.y, self.l.body.yaw);
         self.w.step(dt, pos, y, yaw, solid);
         self.happenings();
     }
 
+    /// The small noises a dog makes going about his day.
+    fn voices(&mut self) {
+        let now = self.l.todo.front().map(std::mem::discriminant);
+        let t = self.w.time;
+        if now != self.l.voiced {
+            self.l.voiced = now;
+            match self.l.todo.front() {
+                Some(Do::Shake(_)) => self.snd.push(Snd::Shake),
+                Some(Do::Nap(_)) => self.snd.push(Snd::Yawn),
+                Some(Do::Be(..)) if self.l.puffed > 3.0 => {
+                    self.l.puffed = 0.0;
+                    self.snd.push(Snd::Pant);
+                }
+                _ => {}
+            }
+        }
+        if let Some(Do::Be(p, _)) = self.l.todo.front() {
+            let like = |q: &Pose| p.neck == q.neck && p.hip == q.hip && p.chest == q.chest;
+            if like(&rig::SNIFF) && t > self.l.next_noise {
+                self.l.next_noise = t + 1.1;
+                self.snd.push(Snd::Sniff);
+            } else if like(&rig::STRETCH) && t > self.l.next_noise {
+                self.l.next_noise = t + 4.0;
+                self.snd.push(Snd::Yawn);
+            }
+        }
+        if self.l.asleep && t > self.l.next_noise {
+            // only now and then; nobody wants a chainsaw
+            self.l.next_noise = t + self.w.rng.range(14.0, 40.0);
+            self.snd.push(Snd::Snore);
+        }
+    }
+
     fn happenings(&mut self) {
+        self.voices();
         for n in std::mem::take(&mut self.w.noises) {
             self.snd.push(match n {
                 Noise::Bounce(h) => Snd::Bounce(h),
@@ -1689,6 +1730,7 @@ impl Game {
         n.food = (n.food + k.joy).min(1.0);
         n.fun = (n.fun + 0.05).min(1.0);
         *self.s.fond.entry(k.id.into()).or_insert(0.0) += 0.05;
+        self.snd.push(Snd::Lick);
         self.reward(Stat::Eat, 1);
         self.l.todo.clear();
         match k.does {

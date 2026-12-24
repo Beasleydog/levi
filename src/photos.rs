@@ -27,7 +27,7 @@ pub fn folder() -> PathBuf {
 }
 
 /// Everything in a pack: (name, bytes).
-fn entries(pack: &'static [u8]) -> Vec<(&'static str, &'static [u8])> {
+pub fn entries(pack: &'static [u8]) -> Vec<(&'static str, &'static [u8])> {
     let mut v = vec![];
     let mut p = 4;
     let take = |p: &mut usize, n: usize| {

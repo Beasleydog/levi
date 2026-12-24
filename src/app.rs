@@ -189,7 +189,7 @@ impl App {
             if s == Snd::Bark && !self.g.s.settings.barks {
                 continue;
             }
-            self.snd.play(s, vol * vol * 1.4);
+            self.snd.play(s, vol * vol * 2.4);
         }
         if self.r.lost() {
             self.rebuild();
@@ -347,6 +347,7 @@ impl App {
         let mut s = Scene::default();
         levi_draws(bd, &wearing(&self.g.s), 18, self.g.l.wet, &mut s);
         if self.r.draw(r, ppu, &s, &bd.solved.skin).is_ok() {
+            self.g.snd.push(Snd::Camera);
             let px = self.r.read(1280, 1120);
             let d = photos::snaps();
             let t = win::clock();

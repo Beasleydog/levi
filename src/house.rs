@@ -74,7 +74,12 @@ pub fn run() {
     if aside {
         view = view.with_position([-4000.0, 100.0]).with_active(false).with_taskbar(false);
     }
-    let opts = eframe::NativeOptions { viewport: view, ..Default::default() };
+    let mut gpu = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(n) = &mut gpu.wgpu_setup {
+        n.instance_descriptor.backends = wgpu::Backends::DX12;
+        n.power_preference = wgpu::PowerPreference::LowPower;
+    }
+    let opts = eframe::NativeOptions { viewport: view, wgpu_options: gpu, ..Default::default() };
     let _ = eframe::run_native("Levi's House", opts, Box::new(move |cc| {
         style(&cc.egui_ctx);
         Ok(Box::new(House::new(tab)))
