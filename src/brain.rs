@@ -76,6 +76,15 @@ pub struct Hiding {
     pub found: bool,
 }
 
+#[derive(Default)]
+struct Grip {
+    at: Vec3,
+    rotation: Quat,
+    velocity: Vec3,
+    elapsed: f32,
+    release: Vec3,
+}
+
 pub struct Levi {
     pub body: Body,
     pub todo: VecDeque<Do>,
@@ -108,6 +117,11 @@ pub struct Levi {
     zoom_at: Vec2,
     scrub: f32,
     fall_from: f32,
+    grip: Grip,
+    approach: Option<Vec2>,
+    hide_at: Vec2,
+    bite_time: f32,
+    jump_origin: f32,
 }
 
 pub struct Game {
@@ -143,7 +157,7 @@ fn yaw_to(from: Vec2, to: Vec2) -> f32 {
 
 impl Levi {
     pub fn new(at: Vec2) -> Levi {
-        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, perch: None, hiding: None, mouth: None, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0 }
+        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, perch: None, hiding: None, mouth: None, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0, grip: Grip::default(), approach: None, hide_at: at, bite_time: 0.0, jump_origin: 0.0 }
     }
     pub fn head(&self) -> Vec3 {
         self.body.joint(b::HEAD) + Vec3::Y * 0.2
@@ -232,13 +246,14 @@ impl Game {
         let bd = &mut self.l.body;
         (bd.shake, bd.shake_head, bd.chew, bd.paddle) = (0.0, 0.0, 0.0, 0.0);
         self.l.scratch = 0.0;
+        self.l.bite_time = 0.0;
+        self.l.approach = None;
         for p in &mut self.w.photos {
             p.hauled = false;
         }
         if let Some(h) = self.l.hiding.take() {
             // step out from behind whatever it was
-            self.l.body.pos.x = h.edge + h.side * 0.4;
-            self.l.body.pos = self.w.clamp(self.l.body.pos, 0.4, TALL);
+            self.l.approach = Some(self.w.clamp(Vec2::new(h.edge+h.side*0.45,self.l.body.pos.y),0.4,TALL));
         }
     }
     fn plan(&mut self, d: impl IntoIterator<Item = Do>) {
@@ -247,11 +262,11 @@ impl Game {
     }
     fn letgo(&mut self) {
         if let Some(id) = self.l.mouth.take() {
-            let v = self.l.body.dir() * 0.4;
+            let v = self.l.grip.release.clamp_length_max(5.0);
             if let Some(t) = self.w.get_mut(id) {
                 if t.hold == Hold::Levi {
                     t.hold = Hold::Free;
-                    self.w.kick(id, Vec3::new(v.x, 0.3, v.y), Vec3::ZERO);
+                    self.w.kick(id, v, Vec3::ZERO);
                     if let Some(t) = self.w.get_mut(id) {
                         t.thrown = 0.0;
                     }
@@ -332,21 +347,19 @@ impl Game {
             let px = bd.pos.x * self.w.ppu;
             self.l.perch = Some(Perch { hwnd, dx: px - left });
             self.l.parked = true;
-            bd.y = 0.0;
-            bd.pos = self.w.to_floor(Vec2::new(px, top + 0.06 * self.w.ppu));
+            self.l.approach = Some(self.w.to_floor(Vec2::new(px, top + 0.06 * self.w.ppu)));
             self.snd.push(Snd::Thud);
             self.dirty = true;
             return;
         }
         let bottom = self.w.bottom(bd.pos);
-        bd.vy = 0.0;
         let parked = bd.pos.y > bottom - 0.55;
-        bd.pos = self.w.clamp(bd.pos, 0.4, TALL);
+        let mut place = self.w.clamp(bd.pos,0.4,TALL);
         if parked {
-            bd.pos.y = bottom;
-            bd.yaw = 0.0;
+            place.y = bottom;
             self.l.parked = true;
         }
+        self.l.approach = Some(place);
         self.l.fall_from = bd.y;
         self.l.todo.push_back(Do::Shake(0.7));
         self.dirty = true;
@@ -360,8 +373,7 @@ impl Game {
                 let to = self.w.to_floor(Vec2::new(left + p.dx, top + 0.06 * self.w.ppu));
                 let bd = &mut self.l.body;
                 if to.distance(bd.pos) > 0.001 {
-                    bd.pos = to;
-                    bd.replant();
+                    self.l.approach = Some(to);
                     bd.motion = 1.0;
                 }
             }
@@ -370,10 +382,9 @@ impl Game {
                 self.l.parked = false;
                 let (s, c) = cam();
                 let bd = &mut self.l.body;
-                bd.y = 0.9;
-                bd.vy = 0.8;
-                bd.pos.y += 0.9 * c / s;
-                bd.pos = self.w.clamp(bd.pos, 0.4, TALL);
+                let to = self.w.clamp(bd.pos + Vec2::Y * (0.9*c/s),0.4,TALL);
+                self.l.approach = None;
+                self.l.todo.push_back(Do::Leap(to,0.20,0.58));
                 self.l.todo.push_back(Do::Shake(0.6));
                 self.snd.push(Snd::Whine);
             }
@@ -738,6 +749,7 @@ impl Game {
         self.petting(dt);
         self.l.t += dt;
         let was = self.l.body.pos;
+        let old_v = self.l.body.vel;
         self.l.look = None;
         self.l.body.stiff = 9.0;
         self.l.body.breath_hz = 0.38;
@@ -755,16 +767,14 @@ impl Game {
         } else if self.l.body.y > 0.0 && !matches!(self.l.todo.front(), Some(Do::Leap(..))) {
             // falling
             let bd = &mut self.l.body;
-            bd.vel = Vec2::ZERO;
+            bd.vel *= (-dt*8.0).exp();
             bd.vy -= crate::world::G * dt;
             bd.y += bd.vy * dt;
             bd.target = rig::STAND;
             if bd.y <= 0.0 {
                 bd.y = 0.0;
+                bd.land(-bd.vy);
                 bd.vy = 0.0;
-                bd.replant();
-                bd.pose.hip -= 0.12;
-                bd.pose.chest -= 0.14;
                 self.snd.push(Snd::Thud);
             }
         } else if self.l.pet > 0.0 && !matches!(self.l.todo.front(), Some(Do::Bath(..))) {
@@ -790,6 +800,12 @@ impl Game {
                 }
             }
         }
+        if let Some(to) = self.l.approach {
+            let bd = &mut self.l.body;
+            let error = to-bd.pos;
+            bd.vel = (error*8.0).clamp_length_max(4.2);
+            if error.length() < 0.003 { self.l.approach = None; }
+        }
         // whatever he's up to, all of him stays below the top of the screen
         if !self.l.held && self.l.perch.is_none() {
             let p = self.l.body.pos;
@@ -799,25 +815,37 @@ impl Game {
             }
         }
         self.gaze(dt);
+        if self.l.mouth.is_some() {
+            self.l.body.target.jaw = self.l.body.target.jaw.max(0.28);
+        }
+        // Interruptions may change the desired speed abruptly. The paws and
+        // centre of mass should still decelerate together.
+        if !self.l.held && !matches!(self.l.todo.front(),Some(Do::Leap(..))) {
+            self.l.body.vel = old_v + (self.l.body.vel-old_v).clamp_length_max(15.0*dt);
+        }
         self.l.body.step(dt);
         if self.l.body.step_sound && self.l.body.vel.length() > 0.4 {
             self.snd.push(Snd::Paw(self.l.body.vel.length()));
-        }
-        // whatever's in his mouth
-        let v = (self.l.body.pos - was) / dt.max(1e-3);
-        if let Some(id) = self.l.mouth {
-            let (p, q) = self.l.body.mouth();
-            if self.w.get(id).is_some() {
-                self.w.carry(id, p, q, Vec3::new(v.x, 0.0, v.y));
-                self.l.body.target.jaw = self.l.body.target.jaw.max(0.28);
-            } else {
-                self.l.mouth = None;
-            }
         }
         self.l.puffed = if self.l.body.vel.length() > 2.2 { self.l.puffed + dt } else { (self.l.puffed - dt * 0.1).max(0.0) };
         let solid = !self.l.held && !self.l.hidden && self.l.perch.is_none() && self.l.mouth.is_none() && !matches!(self.l.todo.front(), Some(Do::Fetch(..) | Do::Take(_) | Do::Eat(..)));
         let (pos, y, yaw) = (self.l.body.pos, self.l.body.y, self.l.body.yaw);
         self.w.step(dt, pos, y, yaw, solid);
+        // Apply the mouth constraint after physics, including on a rope bead.
+        if let Some(id) = self.l.mouth {
+            let (p,q) = self.l.body.mouth();
+            if let Some(t) = self.w.get(id) {
+                let grip = &mut self.l.grip;
+                let before = self.w.bead(t,t.bite);
+                grip.elapsed += dt;
+                let u = (grip.elapsed / 0.20).min(1.0);
+                let start = grip.at + grip.velocity * (grip.elapsed.min(0.20)*(1.0-u*0.5));
+                let v = (pos-was)/dt.max(1e-4);
+                self.w.carry(id,p,q,Vec3::new(v.x,0.0,v.y),start,grip.rotation,body::smooth(u));
+                let t = self.w.get(id).unwrap();
+                grip.release = (self.w.bead(t,t.bite)-before)/dt.max(1e-4);
+            } else { self.l.mouth=None; }
+        }
         self.happenings();
     }
 
@@ -1016,14 +1044,17 @@ impl Game {
         let (s, c) = cam();
         let v = self.w.cursor_v / self.w.ppu;
         let bd = &mut self.l.body;
-        bd.y = 0.34;
-        bd.vy = 0.0;
-        bd.vel = Vec2::ZERO;
+        let e = (-dt*13.0).exp();
+        let error = bd.y-0.34;
+        let c0 = bd.vy+13.0*error;
+        bd.y = 0.34+(error+c0*dt)*e;
+        bd.vy = (bd.vy-13.0*c0*dt)*e;
         // hung by the scruff from the cursor, swinging a little
         let scruff = bd.dir() * 0.16;
         let to = Vec2::new(self.w.cursor.x / self.w.ppu, (self.w.cursor.y / self.w.ppu + (bd.y + 0.68) * c) / s) - scruff;
         let to = Vec2::new(to.x, to.y.max(self.w.top(to, TALL * 0.9 + bd.y)));
-        bd.pos = bd.pos.lerp(to, 1.0 - (-dt * 30.0).exp());
+        let want = ((to-bd.pos)*9.0).clamp_length_max(7.0);
+        bd.vel += (want-bd.vel).clamp_length_max(34.0*dt);
         let sway = (v.x * -0.05).clamp(-0.5, 0.5);
         if v.x.abs() > 1.2 {
             bd.turn(if v.x > 0.0 { 1.1 } else { -1.1 }, 5.0, dt);
@@ -1039,6 +1070,7 @@ impl Game {
         let sleepy = self.night() || self.quiet_now();
         let l = &mut self.l;
         l.body.vel = Vec2::ZERO;
+        if l.perch.is_none() && l.fall_from > 0.0 { l.body.turn(0.0,4.0,dt); }
         l.idle += dt;
         let t = l.idle;
         // a slow drift from sitting to lying to asleep
@@ -1066,7 +1098,13 @@ impl Game {
                 2 => p.head_y = 0.8,
                 3 => p.head_y = -0.8,
                 4 => p.wag = 0.7,
-                _ => p.tongue = 0.0,
+                _ => {
+                    let lick = (PI*(into/0.052).min(1.0)).sin();
+                    p.tongue = lick;
+                    p.jaw = 0.32*lick;
+                    p.head_r = 0.13*lick;
+                    l.body.stiff = 15.0;
+                }
             }
         }
         l.set(p);
@@ -1106,9 +1144,9 @@ impl Game {
             hp = -((h - 0.72) / far).atan().clamp(-0.6, 0.7) * 0.8;
         }
         let t = &mut l.body.target;
-        if t.neck < 0.8 {
-            t.head_y += hy * 0.85;
-            t.head_p += hp;
+        if t.neck < 0.8 && !matches!(l.todo.front(),Some(Do::Take(_) | Do::Drop | Do::Roll(_))) {
+            t.head_y = (t.head_y + hy * 0.85).clamp(-1.25,1.25);
+            t.head_p = (t.head_p+hp).clamp(-0.85,1.25);
         }
         let e = Vec2::new((hy - t.head_y * 0.8).clamp(-0.35, 0.35), 0.0);
         l.body.eye += (e - l.body.eye) * (1.0 - (-dt * 10.0).exp());
@@ -1117,6 +1155,7 @@ impl Game {
     /// Walk or run somewhere; true once he's there.
     fn go(&mut self, to: Vec2, speed: f32, near: f32, dt: f32) -> bool {
         let bd = &mut self.l.body;
+        let to = if self.l.hiding.is_some() || matches!(self.l.todo.front(),Some(Do::Leave(..))) { to } else { self.w.clamp(to,0.32,TALL) };
         let d = to - bd.pos;
         let dist = d.length();
         if dist < near {
@@ -1125,10 +1164,12 @@ impl Game {
         }
         let off = bd.turn(d.x.atan2(d.y), if speed > 2.0 { 8.0 } else { 4.6 }, dt).abs();
         let facing = (1.0 - off / 1.4).clamp(0.0, 1.0);
-        let want = speed * facing * (dist / 0.55).clamp(0.25, 1.0);
+        let braking = (2.0*9.0*(dist-near+0.014).max(0.0)).sqrt();
+        let rise = (1.0 + bd.pose.hip*2.7).clamp(0.12,1.0);
+        let want = speed.min(braking)*facing*rise;
         let now = bd.vel.length();
         let sp = now + (want - now).clamp(-14.0 * dt, 6.5 * dt);
-        bd.vel = bd.dir() * sp;
+        bd.vel += (bd.dir()*sp-bd.vel).clamp_length_max(13.0*dt);
         bd.stiff = 11.0;
         let run = speed > 2.0;
         bd.target = Pose { tail: if run { 0.55 } else { 0.1 }, wag: if run { 0.1 } else { 0.35 }, ..rig::STAND };
@@ -1254,8 +1295,23 @@ impl Game {
                 stop(self);
                 t > s
             }
-            Do::Be(p, s) => {
+            Do::Be(mut p, s) => {
                 stop(self);
+                if self.l.mouth.is_some() && p.chest < -0.26 {
+                    // Work the toy between the wrists, pausing to regrip.
+                    let chew = body::ease(t/0.7)*body::ease((s-t)/0.35);
+                    let beat = t*15.0 + 0.7*(t*3.8).sin();
+                    p.neck += 0.34*chew;
+                    p.jaw += 0.16*chew*beat.sin();
+                    p.head_r += 0.19*chew*(t*2.8).sin();
+                    p.head_p += (0.26+0.055*beat.cos())*chew;
+                } else if p==rig::STRETCH {
+                    let open = body::smooth(t/0.57)*body::smooth((s-t)/0.48);
+                    p.jaw *= open;
+                    p.tongue *= open;
+                    p.lid *= open;
+                    p.head_p += 0.18*(1.0-open);
+                }
                 self.l.set(p);
                 t > s
             }
@@ -1264,7 +1320,14 @@ impl Game {
                 let Some(th) = self.w.get(id) else { return true };
                 let p = Vec2::new(th.pos.x, th.pos.z);
                 self.l.look = Some((p, th.pos.y));
-                self.go(p, sp, near, dt) || t > 12.0
+                let retrieve = matches!(self.l.todo.get(1), Some(Do::Take(_)));
+                let arrived = self.go(p, sp, if retrieve {0.53} else {near}, dt);
+                if retrieve {
+                    let lower = body::ease((1.18-p.distance(me))/0.68);
+                    self.l.body.target.neck = 0.66*lower;
+                    self.l.body.target.chest = -0.062*lower;
+                }
+                arrived || t > 12.0
             }
             Do::Face(p) => {
                 stop(self);
@@ -1272,23 +1335,21 @@ impl Game {
                 let yaw = yaw_to(me, p);
                 self.l.body.turn(yaw, 5.0, dt).abs() < 0.08 || t > 1.5
             }
-            Do::Take(id) => {
-                stop(self);
-                self.l.set(Pose { jaw: 0.5, ..rig::SNIFF });
-                if t > 0.22 {
-                    self.take(id);
-                    return true;
-                }
-                false
-            }
+            Do::Take(id) => self.pick_toy_up(id, dt),
             Do::Drop => {
                 stop(self);
-                self.l.set(Pose { neck: 0.7, head_p: 0.3, ..rig::STAND });
-                if t > 0.25 {
-                    self.letgo();
-                    return true;
+                if let Some(id) = self.l.mouth {
+                    let Some(th) = self.w.get(id) else { return true };
+                    let y = Self::bite_height(th.kind);
+                    let mut p = Self::reach(y+0.48*y);
+                    p.jaw = 0.29 + 0.44*body::smooth((t-0.40)/0.18);
+                    self.l.body.stiff = 14.0;
+                    self.l.set(p);
+                    if t>=0.55 { self.letgo(); }
+                } else {
+                    self.l.set(Pose { jaw: 0.14, neck: 0.64, head_p: 0.38, ..rig::STAND });
                 }
-                false
+                t > 0.78
             }
             Do::Eat(id, _) => self.eat(id, dt),
             Do::Chase(s) => self.chase(s, dt),
@@ -1340,7 +1401,7 @@ impl Game {
                 let mut p = rig::DIG;
                 for i in 0..2 {
                     let k = (a + i as f32 * PI).sin();
-                    p.foot[i] = [0.0, 0.05 + 0.05 * k, 0.05 - 0.09 * k];
+                    p.foot[i] = [0.0, 0.05 + 0.05 * k, 0.045 + 0.105 * (a + i as f32 * PI).cos()];
                 }
                 self.l.body.stiff = 26.0;
                 self.l.set(p);
@@ -1385,28 +1446,34 @@ impl Game {
                 false
             }
             Do::Leap(to, h, s) => {
-                if t <= dt * 1.5 {
-                    self.l.from = me;
-                }
-                let u = (t / s).min(1.0);
                 let bd = &mut self.l.body;
-                bd.vel = Vec2::ZERO;
-                if self.l.from.distance(to) > 0.1 {
-                    let y = yaw_to(self.l.from, to);
-                    bd.turn(y, 9.0, dt);
+                if t <= dt*1.5 {
+                    self.l.from = me;
+                    self.l.jump_origin = bd.y;
                 }
-                bd.pos = self.l.from.lerp(to, u);
-                let was = bd.y;
-                bd.y = 4.0 * h * u * (1.0 - u);
-                bd.vy = (bd.y - was) / dt.max(1e-3);
-                bd.stiff = 14.0;
-                bd.target = Pose { tail: 0.6, ear: 0.35, ..rig::STAND };
+                let to = self.w.clamp(to,0.32,TALL);
+                let distance = self.l.from.distance(to);
+                let load = 0.21;
+                let flight = s.max(distance/3.5);
+                let u = ((t-load)/flight).clamp(0.0,1.0);
+                if distance>0.1 { bd.turn(yaw_to(self.l.from,to),7.0,dt); }
+                bd.stiff = 16.0;
+                if t < load {
+                    bd.vel *= (-dt*17.0).exp();
+                    bd.target = Pose { hip:-0.117, chest:-0.125, fwd:-0.045, head_p:-0.10, tail:0.55, ..rig::STAND };
+                    return false;
+                }
+                if t < load+dt { self.l.from=me; }
+                // Short push-off and braking ramps around a nearly ballistic arc.
+                let x = body::ease(u);
+                let y = 4.0*u*(1.0-u);
+                let height = h*y*y + self.l.jump_origin*(1.0-x);
+                bd.vy = (height-bd.y)/dt.max(0.001);
+                bd.y = height;
+                bd.vel = (self.l.from.lerp(to,x)-me)/dt.max(0.001);
+                bd.target = Pose { neck:0.08, head_p:0.13*(u-0.5), tail:0.64, ear:0.25, ..rig::STAND };
                 if u >= 1.0 {
-                    bd.y = 0.0;
-                    bd.vy = 0.0;
-                    bd.replant();
-                    bd.pose.chest -= 0.10;
-                    bd.pose.hip -= 0.07;
+                    bd.land(4.0*h/flight);
                     self.snd.push(Snd::Thud);
                     return true;
                 }
@@ -1414,33 +1481,37 @@ impl Game {
             }
             Do::Spin(s) => {
                 stop(self);
-                self.l.body.yaw = wrap(self.l.body.yaw + TAU / s * dt);
-                self.l.set(Pose { bend: 0.5, head_y: 0.4, wag: 0.8, ..rig::STAND });
-                t > s
+                // Integral over the two speed ramps and cruise is one turn.
+                let len = s.max(0.90);
+                let u = (t-0.5*dt)/len;
+                let envelope = body::ease(u/0.2)*body::ease((1.0-u)/0.2);
+                self.l.body.spin(TAU/len*envelope/0.80);
+                self.l.set(Pose { bend: 0.26, head_y:0.44, wag:0.62, ..rig::STAND });
+                t >= len
             }
             Do::Roll(s) => {
-                stop(self);
-                let u = body::ease(t / s);
+                let u = body::smooth(t/s);
                 let bd = &mut self.l.body;
-                let mut p = rig::BACK.mix(&rig::LIE, (u * 2.0 - 1.0).abs().powi(3));
+                if t<=dt*1.5 { self.l.from = me; }
+                let mut p = rig::LIE.mix(&rig::BACK, (PI*u).sin().powi(2));
                 p.roll = u * TAU;
-                p.free = (1.0 - (u * 2.0 - 1.0).abs().powi(6)).max(0.0);
-                bd.stiff = 30.0;
+                p.free = body::ease(u/0.22)*body::ease((1.0-u)/0.22);
+                p.head_y = 0.32*(TAU*u).sin();
+                p.bend = 0.21*(TAU*u).sin();
+                p.foot[0][2] += 0.072*(TAU*u).sin();
+                p.foot[3][1] += 0.045*p.free;
+                bd.stiff = 19.0;
                 bd.target = p;
-                bd.pos.x -= dt / s * 0.5 * bd.yaw.cos();
-                if t > s {
-                    bd.pose.roll -= TAU;
-                    bd.target.roll = 0.0;
-                    return true;
-                }
-                false
+                let side = Vec2::new(bd.yaw.cos(), -bd.yaw.sin());
+                bd.vel = (self.l.from-side*(0.54*u)-me)*13.0;
+                t > s
             }
             Do::Scratch(s) => {
                 stop(self);
                 let k = (self.w.time * 40.0).sin();
                 let mut p = Pose { head_r: 0.45, head_y: 0.55, bend: 0.4, lid: 0.7, ..rig::SIT };
                 p.foot[2] = [0.03, 0.34 + 0.035 * k, 0.30 + 0.03 * k];
-                self.l.body.stiff = 24.0;
+                self.l.body.stiff = 17.0;
                 self.l.set(p);
                 self.l.body.motion = 1.0;
                 t > s
@@ -1465,7 +1536,7 @@ impl Game {
                 // the squirrel is not getting away this time
                 stop(self);
                 self.l.set(Pose { neck: 0.4, ..rig::STAND });
-                self.l.body.shake_head = 1.0;
+                self.l.body.shake_head = body::ease(t/0.16)*body::ease((s-t)/0.20);
                 if let Some(id) = self.l.mouth {
                     let squeak = self.w.get(id).is_some_and(|t| t.kind.does == Does::Squeak);
                     if squeak && self.w.rng.chance(dt * 2.5) {
@@ -1489,9 +1560,10 @@ impl Game {
                 stop(self);
                 let k = t / 0.42;
                 let into = k.fract();
-                let p = Pose { jaw: if into < 0.35 { 0.95 } else { 0.05 }, head_p: if into < 0.35 { -0.3 } else { 0.0 }, wag: 0.6, ear: if into < 0.35 { 0.25 } else { 0.0 }, ..self.l.body.target };
-                self.l.body.stiff = 28.0;
-                self.l.set(Pose { hip: 0.0, chest: 0.0, foot: [[0.0; 3]; 4], hock: 0.0, tail: 0.2, neck: 0.0, head_y: 0.0, head_r: 0.0, ..p });
+                let bark = body::ease(into/0.22)*body::ease((0.66-into)/0.36);
+                let p = Pose { jaw:0.05+0.86*bark, head_p:-0.34*bark, wag:0.6, ear:0.24*bark, chest:0.03*bark, ..rig::STAND };
+                self.l.body.stiff = 19.0;
+                self.l.set(p);
                 if into * 0.42 <= dt {
                     self.snd.push(Snd::Bark);
                 }
@@ -1538,13 +1610,13 @@ impl Game {
             }
             Do::Haul(side, to) => self.haul(side, to, dt),
             Do::Bring(id, side) => {
+                self.l.body.turn(-side*PI*0.5,5.2,dt);
                 if t < 1.2 {
-                    self.l.body.vel = Vec2::ZERO;
+                    stop(self);
                     return false;
                 }
                 self.l.hidden = false;
-                self.l.body.replant();
-                self.l.body.yaw = -side * PI / 2.0;
+
                 if let Some(k) = catalog::get(id) {
                     let known = self.w.find(id);
                     let t = known.unwrap_or_else(|| self.w.spawn(k, Vec3::new(me.x, 0.3, me.y)));
@@ -1655,13 +1727,75 @@ impl Game {
         }
     }
 
+    fn bite_height(k: &catalog::Item) -> f32 {
+        use catalog::Shape::*;
+        match k.shape {
+            Ball(r) => r, Cap(_,r) => r, Box(_,y,_) | Disc(_,y) => y, Fixed(_) => 0.065,
+        }
+    }
+
+    // At this neck angle a unit of chest drop lowers the muzzle by 1.55
+    // units. Keep weight on the hind feet while opening the front elbows.
+    fn reach(height: f32) -> Pose {
+        let y = height.clamp(0.035,0.30);
+        Pose { hip: -0.025, chest: -0.222 + 0.65*y, neck: 1.22, head_p: 0.88,
+            foot: [[0.018,0.0,0.055],[0.018,0.0,0.023],[0.0;3],[0.0;3]],
+            wag: 0.29, tail: 0.22, ..rig::STAND }
+    }
+
+    fn pick_toy_up(&mut self, id:u32, dt:f32) -> bool {
+        let Some(th) = self.w.get(id) else { return true };
+        if th.hold == Hold::Cursor || self.l.t>6.0 { return true; }
+        let height = Self::bite_height(th.kind);
+        let target = self.w.bead(th,ROPE_N/2);
+        let bd = &mut self.l.body;
+        bd.stiff = 15.0;
+        if self.l.mouth == Some(id) {
+            bd.vel *= (-dt*15.0).exp();
+            let u = body::smooth((self.l.grip.elapsed-0.09)/0.32);
+            let mut p = Self::reach(height).mix(&Pose { neck:0.10, wag:0.53, ..rig::STAND },u);
+            p.jaw = 0.29;
+            bd.target = p;
+            return self.l.grip.elapsed>0.52;
+        }
+        let flat = target.xz_();
+        self.l.look=Some((flat,target.y));
+        let dir = (flat-bd.pos).normalize_or(bd.dir());
+        let off = bd.turn(dir.x.atan2(dir.y),5.2,dt);
+        let distance = flat.distance(bd.pos);
+        let spacing = 0.45+0.19*height;
+        let align = body::ease((1.05-distance)/0.42)*body::ease((1.25-off.abs())/0.85);
+        bd.vel = dir*((distance-spacing)*7.0).clamp(-0.68,1.6) * off.cos().max(0.0);
+        let mut p = rig::STAND.mix(&Self::reach(target.y),align);
+        p.head_y = off.clamp(-0.5,0.5)*0.45;
+        let gap = bd.mouth().0.distance(target);
+        if gap < 0.066 && bd.vel.length()<0.38 {
+            self.l.bite_time += dt;
+        } else { self.l.bite_time=0.0; }
+        p.jaw = align*(0.82 - 0.53*body::smooth(self.l.bite_time/0.14));
+        bd.target=p;
+        if self.l.bite_time>=0.15 {
+            self.take(id);
+            self.l.bite_time = 0.0;
+        }
+        false
+    }
+
+    fn start_grip(&mut self, id:u32) {
+        if let Some(t) = self.w.get(id) {
+            let velocity = t.body.or(t.chain.get(t.bite).copied()).map_or(Vec3::ZERO,|h| self.w.phys.vel(h));
+            self.l.grip = Grip { at:self.w.bead(t,t.bite), rotation:t.rot, velocity, ..Default::default() };
+            self.l.mouth=Some(id);
+        }
+    }
+
     fn take(&mut self, id: u32) {
         self.letgo();
         if let Some(t) = self.w.get_mut(id).filter(|t| t.hold == Hold::Free) {
             t.hold = Hold::Levi;
             t.thrown = 0.0;
             t.bite = ROPE_N / 2;
-            self.l.mouth = Some(id);
+            self.start_grip(id);
         }
     }
 
@@ -1680,12 +1814,12 @@ impl Game {
         let me = self.l.body.pos;
         self.l.look = Some((p, y));
         // snapped out of the air
-        if thrown && y > 0.35 && p.distance(self.l.head().xz_()) < 0.42 {
+        if thrown && y > 0.35 && t.pos.distance(self.l.body.mouth().0) < 0.115 {
             self.reward(Stat::Catch, 2);
             self.swallow(id);
             return true;
         }
-        let reach = if k.does == Does::Bowl { 0.52 } else { 0.42 };
+        let reach = 0.52;
         if p.distance(me) > reach + 0.05 && self.l.body.chew == 0.0 {
             self.go(p, if thrown || self.s.settings.greed > 0.6 { RUN * 0.75 } else { TROT }, reach, dt);
             return false;
@@ -1703,7 +1837,13 @@ impl Game {
             self.tell("No thank you");
             return true;
         }
-        self.l.set(if k.does == Does::Bowl { rig::EAT } else { Pose { head_p: 0.95, ..rig::EAT } });
+        let height = if k.does == Does::Bowl {0.105} else {y};
+        let mut reach = Self::reach(height);
+        reach.jaw = 0.22;
+        self.l.body.stiff = 13.0;
+        self.l.body.vel = (p-me).normalize_or_zero()*((p.distance(me)-0.46)*6.0).clamp(-0.65,0.65);
+        self.l.set(reach);
+        if self.l.body.mouth().0.distance(Vec3::new(p.x,height,p.y))>0.095 { return false; }
         self.l.body.chew = 1.0;
         let secs = if k.does == Does::Bowl { 5.0 } else { 0.9 + k.joy * 3.0 };
         let mut done = false;
@@ -1829,13 +1969,13 @@ impl Game {
         let aim = self.w.clamp(flat + Vec2::new(v.x, v.z) * 0.22, 0.3, TALL);
         let d = flat.distance(me);
         // leaps for it
-        if thrown && pos.y > 0.45 && pos.y < 1.5 && d < 0.62 && self.l.body.y == 0.0 {
+        if thrown && pos.y > 0.35 && pos.distance(self.l.body.mouth().0)<0.15 + Self::bite_height(k)*0.5 {
             if self.w.rng.chance(0.55 + self.s.bond * 0.3) {
                 self.take(id);
                 self.reward(Stat::Catch, 2);
                 let at = self.l.head();
                 self.w.burst(at, 7, Q::Sparkle, [1.0, 0.93, 0.5, 1.0], 0.035, 1.1);
-                self.l.todo.push_back(Do::Leap(self.w.clamp(me + self.l.body.vel * 0.3, 0.35, TALL), 0.42, 0.5));
+                self.l.todo.push_back(Do::Be(Pose { jaw:0.34, neck:0.1, ..rig::STAND },0.26));
                 self.finish_fetch(id, k.id, joy);
                 return true;
             } else if let Some(t) = self.w.get_mut(id) {
@@ -1845,12 +1985,16 @@ impl Game {
         if self.l.t > 14.0 {
             return true;
         }
-        if d < 0.40 && pos.y < 0.4 {
+        if d < 0.65 && pos.y < 0.36 && v.length()<2.0 {
             self.l.todo.push_back(Do::Take(id));
             self.finish_fetch(id, k.id, joy);
             return true;
         }
-        self.go(aim, RUN, 0.12, dt);
+        self.go(aim, RUN, 0.48, dt);
+        if d < 1.3 {
+            self.l.body.target.jaw = 0.78;
+            self.l.body.target.neck = body::ease((0.6-pos.y)/0.5)*0.62;
+        }
         false
     }
 
@@ -1885,16 +2029,24 @@ impl Game {
             }
             self.l.look = Some((Vec2::new(end.x, end.z), end.y));
             let p = Vec2::new(end.x, end.z);
-            if p.distance(self.l.body.mouth().0.xz_()) < 0.26 || p.distance(me) < 0.38 {
+            let d = p.distance(me);
+            if d < 0.8 {
+                let bd = &mut self.l.body;
+                bd.turn(yaw_to(me,p),6.0,dt);
+                bd.vel = (p-me).normalize_or_zero()*((d-0.46)*5.0).clamp(-0.7,1.1);
+                bd.stiff = 14.0;
+                let mut reach = Self::reach(end.y);
+                reach.jaw = 0.68;
+                bd.target = reach.mix(&Pose { jaw:0.68, neck:0.68,head_p:0.48,..rig::STAND },body::ease((end.y-0.26)/0.30));
+            } else { self.go(p,TROT*1.5,0.48,dt); }
+            if end.distance(self.l.body.mouth().0) < 0.19 {
                 if let Some(t) = self.w.get_mut(id) {
                     t.bite = his;
                 }
-                self.l.mouth = Some(id);
+                self.start_grip(id);
                 self.l.tug = 0.0;
                 self.l.t = 0.0;
                 self.snd.push(Snd::Growl);
-            } else {
-                self.go(p, TROT * 1.5, 0.3, dt);
             }
             return self.l.t > 15.0;
         }
@@ -1917,12 +2069,13 @@ impl Game {
         let taut = (dist - len).max(-0.3);
         let strain = (self.w.time * 7.0).sin() * 0.5 + 0.5;
         let pull = 0.55 + strain * 0.5;
-        let v = if taut > 0.0 { -dir * (taut * 9.0).min(4.0) } else { dir * pull };
+        let v = dir * (pull - (taut+0.085).max(0.0)*8.0).max(-3.3);
         self.l.body.vel = v;
         self.l.body.turn(yaw_to(me, c), 6.0, dt);
         self.l.set(Pose { neck: 0.45 + strain * 0.2, fwd: -0.07 - strain * 0.05, ..rig::PULL });
         self.l.look = None;
-        self.l.body.pos = self.w.clamp(self.l.body.pos, 0.35, TALL);
+        let next = me+self.l.body.vel*dt;
+        self.l.body.vel = (self.w.clamp(next,0.35,TALL)-me).clamp_length_max(4.0*dt)/dt.max(0.001);
         if self.w.rng.chance(dt * 0.9) {
             self.snd.push(Snd::Growl);
         }
@@ -1966,7 +2119,7 @@ impl Game {
         let ppu = self.w.ppu;
         let half = self.w.photos[i].half();
         let bd = &mut self.l.body;
-        bd.yaw = side * PI / 2.0;
+        bd.turn(side*PI/2.0,5.0,dt);
         let tugging = (self.w.time * 5.2).sin();
         let speed = 0.62 + 0.5 * tugging.max(-0.4);
         bd.vel = Vec2::new(-side * speed, 0.0);
@@ -2023,26 +2176,27 @@ impl Game {
             }
             let (hwnd, side, edge, z) = spots[self.w.rng.below(spots.len())];
             self.l.hiding = Some(Hiding { hwnd, side, edge, found: false });
-            self.l.body.pos = Vec2::new(edge - side * 0.75, z);
-            self.l.body.yaw = side * PI / 2.0;
-            self.l.body.vel = Vec2::ZERO;
-            self.l.body.replant();
+            self.l.hide_at = Vec2::new(edge-side*0.75,z);
             self.w.burst(Vec3::new(me.x, 0.2, me.y), 12, Q::Glow, [0.8, 0.8, 0.86, 0.6], 0.07, 1.0);
             self.snd.push(Snd::Pop);
             return false;
         }
         let h = self.l.hiding.unwrap();
+        if me.distance(self.l.hide_at)>0.62 {
+            self.go(self.l.hide_at, RUN,0.12,dt);
+            return false;
+        }
+        self.l.body.turn(h.side*PI/2.0,5.0,dt);
         // out he peeks, and back
         let k = (self.l.t * 0.19).fract();
-        let out = if k > 0.45 { ((k - 0.45) / 0.55 * PI).sin().powf(0.5) } else { 0.0 };
+        let out = if k > 0.45 { ((k - 0.45) / 0.55 * PI).sin().powi(2) } else { 0.0 };
         let x = h.edge - h.side * (0.75 - 0.52 * out);
-        self.l.body.pos.x += (x - self.l.body.pos.x) * (1.0 - (-dt * 7.0).exp());
-        self.l.body.vel = Vec2::ZERO;
-        self.l.body.replant();
+        self.l.body.vel = ((Vec2::new(x,self.l.hide_at.y)-me)*5.0).clamp_length_max(1.3);
         self.l.set(Pose { ear: 0.2 * out, head_r: 0.25 * out * h.side, wag: 0.4, ..rig::CROUCH });
         if self.l.t > secs {
             self.clear();
-            self.l.todo.extend([Do::Leap(self.l.body.pos, 0.3, 0.45), Do::Bark(2)]);
+            let out = self.l.approach.take().unwrap_or(me);
+            self.l.todo.extend([Do::Leap(out, 0.3, 0.45), Do::Bark(2)]);
             self.tell("Here I am!");
             return false;
         }
@@ -2277,7 +2431,7 @@ impl Game {
             "butterfly" | "critter" => {
                 let want = |d: Does| if id == "butterfly" { d == Does::Flutter } else { matches!(d, Does::WindUp | Does::Drive) };
                 let Some(t) = self.w.things.iter().find(|t| want(t.kind.does) && (t.on > 0.0 || id == "butterfly")).map(|t| t.id) else { return };
-                let p = self.at(t);
+                let p = self.w.clamp(self.at(t),0.35,TALL);
                 let near = me.lerp(p, 0.8);
                 vec![Do::GoThing(t, RUN * 0.7, 0.8), Do::Pounce(p, 0.0), Do::GoThing(t, RUN * 0.7, 0.7), Do::Leap(near, 0.5, 0.5), Do::Be(Pose { head_r: 0.35, ..rig::SIT }, 1.0)]
             }

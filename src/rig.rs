@@ -138,8 +138,11 @@ pub fn solve(rig: &Rig, p: &Pose, e: &Extra) -> Solved {
     let mut pos = *r;
     let mut rot = [Quat::IDENTITY; N];
     // ---- body: a stiff-ish spine from hips to chest
-    let hip = r[ROOT] + Vec3::new(0.0, p.hip, p.fwd);
-    let chest_h = r[CHEST].y + p.chest + e.breath * 0.006;
+    // A shoulder rolls over the ribs, rather than pivoting through the floor.
+    let lift = (1.0-p.roll.cos()) * 0.033 * p.free;
+    let curl = crate::body::ease((p.bend.abs()-0.57)/0.66);
+    let hip = r[ROOT] + Vec3::new(0.0, p.hip+lift, p.fwd);
+    let chest_h = r[CHEST].y + p.chest + lift + e.breath * 0.006;
     let span = r[CHEST].distance(r[ROOT]);
     let rise = ((chest_h - hip.y) / span).clamp(-0.92, 0.95);
     let rest_rise = (r[CHEST].y - r[ROOT].y) / span;
@@ -149,15 +152,15 @@ pub fn solve(rig: &Rig, p: &Pose, e: &Extra) -> Solved {
     rot[ROOT] = Quat::from_rotation_y(-p.bend * 0.5) * Quat::from_rotation_x(-pitch + p.arch * 0.5);
     let along = |a: usize, c: usize| body * (r[c] - r[a]);
     rot[SPINE] = body;
-    pos[SPINE] = hip + along(ROOT, SPINE) + Vec3::Y * p.arch * 0.05;
+    pos[SPINE] = hip + along(ROOT, SPINE) + Vec3::Y * p.arch * 0.05 - Vec3::X*0.052*curl;
     rot[CHEST] = Quat::from_rotation_y(p.bend * 0.5) * Quat::from_rotation_x(-pitch - p.arch * 0.5);
-    pos[CHEST] = hip + along(ROOT, CHEST) + Vec3::X * p.bend * 0.05;
+    pos[CHEST] = hip + along(ROOT, CHEST) + Vec3::X * p.bend * 0.05 - Vec3::Z*0.081*curl;
     // ---- neck and head: the head keeps looking where it's told whatever the body does
-    let neck_q = Quat::from_rotation_y(p.bend * 0.5 + p.head_y * 0.4) * Quat::from_rotation_x(-pitch * 0.45 + p.neck + p.head_p * 0.3);
+    let neck_q = Quat::from_rotation_y(p.bend * 0.5 + p.head_y * 0.4 + curl*0.64) * Quat::from_rotation_x(-pitch * 0.45 + p.neck + p.head_p * 0.3);
     pos[NECK] = pos[CHEST] + rot[CHEST] * (r[NECK] - r[CHEST]);
     rot[NECK] = neck_q;
     pos[HEAD] = pos[NECK] + neck_q * (r[HEAD] - r[NECK]);
-    rot[HEAD] = Quat::from_rotation_y(p.bend * 0.5 + p.head_y) * Quat::from_rotation_x(p.head_p) * Quat::from_rotation_z(p.head_r);
+    rot[HEAD] = Quat::from_rotation_y(p.bend * 0.5 + p.head_y + curl*0.41) * Quat::from_rotation_x(p.head_p) * Quat::from_rotation_z(p.head_r);
     let hq = rot[HEAD];
     let child = |pos: &[Vec3; N], rot: &[Quat; N], i: usize| {
         let q = rig.parent[i] as usize;
@@ -185,21 +188,21 @@ pub fn solve(rig: &Rig, p: &Pose, e: &Extra) -> Solved {
     let mut q = rot[ROOT];
     for (i, &t) in TAIL.iter().enumerate() {
         let lag = e.wag_phase - i as f32 * 0.75;
-        let w = p.wag * lag.sin() * (0.55 + 0.22 * i as f32) + e.tail.x * 0.5;
+        let w = p.wag * lag.sin() * (0.43 + 0.15 * i as f32) + e.tail.x * 0.5;
         q = q * Quat::from_rotation_x(-(p.tail * [0.75, 0.42, 0.28][i]) + e.tail.y * 0.4) * Quat::from_rotation_z(-w);
         pos[t] = child(&pos, &rot, t);
         rot[t] = q;
     }
     // ---- rolling over turns the body about its own length; the paws go too if they're free
     let roll = Quat::from_rotation_z(p.roll);
-    if p.roll.abs() > 1e-4 {
+    {
         let mid = Vec3::new(0.0, (hip.y + chest_h) * 0.5, 0.0);
         for i in 0..N {
             if (LEG[0]..LID[0]).contains(&i) {
                 continue;
             }
             // the head only comes part of the way
-            let rq = if matches!(i, 4..=9 | 27..=31) { Quat::from_rotation_z(p.roll * 0.62) } else { roll };
+            let rq = if matches!(i, 4..=9 | 27..=31) { Quat::from_rotation_z(p.roll - 0.32*p.roll.sin()) } else { roll };
             pos[i] = mid + roll * (pos[i] - mid);
             rot[i] = rq * rot[i];
         }
@@ -208,6 +211,7 @@ pub fn solve(rig: &Rig, p: &Pose, e: &Extra) -> Solved {
         for i in [JAW, TONGUE, EAR[0], EAR[1], EAR[2], EAR[3], LID[0], LID[1], EYE[0], EYE[1]] {
             let q = rig.parent[i] as usize;
             pos[i] = pos[q] + rot[q] * (r[i] - r[q]);
+            if i == TONGUE { pos[i] += rot[q]*Vec3::new(0.0,0.004,0.045)*p.tongue; }
         }
     }
     // ---- legs
@@ -215,7 +219,7 @@ pub fn solve(rig: &Rig, p: &Pose, e: &Extra) -> Solved {
         let l = LEG[i];
         let front = i < 2;
         let par = if front { CHEST } else { ROOT };
-        let top = pos[par] + rot[par] * (r[l] - r[par]);
+        let mut top = pos[par] + rot[par] * (r[l] - r[par]);
         let paw_bone = if front { l + 2 } else { l + 3 };
         let h = home(rig, i);
         let sg = if i % 2 == 0 { 1.0 } else { -1.0 };
@@ -227,28 +231,39 @@ pub fn solve(rig: &Rig, p: &Pose, e: &Extra) -> Solved {
         let loose = mid + roll * (h + off + Vec3::Y * body_h * p.free - mid);
         let mut paw = planted.lerp(loose, p.free.clamp(0.0, 1.0));
         paw.y += r[paw_bone].y;
-        let side = (roll.slerp(Quat::IDENTITY, 1.0 - p.free.clamp(0.0, 1.0))) * Vec3::X;
-        let up = roll.slerp(Quat::IDENTITY, 1.0 - p.free.clamp(0.0, 1.0)) * Vec3::Y;
+        // Weight the shortest angle, so a complete revolution returns to neutral.
+        let twist = Quat::from_rotation_z(p.roll - (1.0-p.free)*p.roll.sin());
+        let side = twist*Vec3::X;
+        let up = twist*Vec3::Y;
         let toe = e.toe[i];
-        let paw_q = Quat::from_rotation_z(p.roll * p.free) * Quat::from_rotation_x(toe);
+        let paw_q = twist * Quat::from_rotation_x(toe);
         // the ankle the two long bones aim for
         let end = if front {
             paw
         } else {
             let rest_meta = r[l + 2] - r[l + 3];
             let lean = -1.15 * p.hock + toe * 0.8;
-            paw + Quat::from_rotation_z(p.roll * p.free) * Quat::from_rotation_x(lean) * rest_meta
+            paw + twist * Quat::from_rotation_x(lean) * rest_meta
         };
         let (l1, l2) = (r[l].distance(r[l + 1]), r[l + 1].distance(r[l + 2]));
-        let mut d = end - top;
-        let len = d.length().clamp((l1 - l2).abs() * 1.05 + 0.01, (l1 + l2) * 0.998);
-        d = d.normalize_or(Vec3::NEG_Y);
-        let end = top + d * len;
-        let ca = ((l1 * l1 + len * len - l2 * l2) / (2.0 * l1 * len)).clamp(-1.0, 1.0);
-        // elbows point back, knees point forward
+        // Glide the scapula with the reaching foreleg. Keep the actual
+        // foot on its anchor, softening extension before the knee locks.
         let fwd = side.cross(up);
-        let bend = (fwd - d * fwd.dot(d)).normalize_or(fwd) * if front { -1.0 } else { 1.0 };
-        let mid_j = top + d * (l1 * ca) + bend * (l1 * (1.0 - ca * ca).max(0.0).sqrt());
+        let reach = (end-top).dot(fwd);
+        top += fwd * reach * if front {0.24} else {0.12};
+        let delta = end-top;
+        let total = l1+l2;
+        let length = delta.length();
+        let soft = 0.032;
+        let stretch = (length - total + soft).max(0.0);
+        let len = (length-stretch + soft*(1.0-(-stretch/soft).exp())).max((l1-l2).abs()+0.01);
+        let ca = ((l1*l1 + len*len - l2*l2)/(2.0*l1*len)).clamp(-1.0,1.0);
+        // In a deep fold, projecting forward onto the normal plane can
+        // reverse the knee. Keep its pole on the same side of the limb.
+        let vertical = -delta.dot(up);
+        let pole = fwd * (0.145 + (vertical-0.145).max(0.0)) + up * delta.dot(fwd);
+        let bend = pole.normalize_or(fwd) * if front {-1.0} else {1.0};
+        let mid_j = top + delta * (l1*ca/len) + bend*(l1*(1.0-ca*ca).max(0.0).sqrt());
         pos[l] = top;
         rot[l] = swing(r[l + 1] - r[l], mid_j - top, Vec3::X, side);
         pos[l + 1] = mid_j;
@@ -259,7 +274,7 @@ pub fn solve(rig: &Rig, p: &Pose, e: &Extra) -> Solved {
         } else {
             pos[l + 2] = end;
             rot[l + 2] = swing(r[l + 3] - r[l + 2], paw - end, Vec3::X, side);
-            pos[l + 3] = end + (paw - end).normalize_or(Vec3::NEG_Y) * r[l + 2].distance(r[l + 3]);
+            pos[l + 3] = paw;
             rot[l + 3] = paw_q;
         }
     }
@@ -277,10 +292,10 @@ pub const SIT: Pose = Pose { hip: -0.325, chest: -0.02, fwd: 0.03, foot: [[0.0, 
 pub const LIE: Pose = Pose { hip: -0.33, chest: -0.33, foot: [[0.0, 0.0, 0.20], [0.0, 0.0, 0.20], [0.07, 0.0, 0.12], [0.07, 0.0, 0.12]], hock: 1.0, tail: 1.9, neck: 0.05, ..P0 };
 pub const HEAD_DOWN: Pose = Pose { neck: 0.95, head_p: 0.15, lid: 0.35, ..LIE };
 /// curled up asleep, nose to tail
-pub const CURL: Pose = Pose { hip: -0.35, chest: -0.36, bend: 0.75, neck: 0.95, head_p: 0.25, head_y: 0.65, head_r: 0.25, lid: 1.0, foot: [[-0.02, 0.0, 0.10], [0.0, 0.0, 0.14], [0.06, 0.0, 0.16], [0.02, 0.0, 0.18]], hock: 1.0, tail: 2.3, ear: -0.05, ..P0 };
-pub const SIDE: Pose = Pose { hip: -0.355, chest: -0.36, roll: 1.35, lid: 1.0, free: 1.0, foot: [[0.0, 0.10, 0.06], [0.0, 0.06, 0.10], [0.0, 0.10, 0.02], [0.0, 0.07, -0.05]], tail: 1.4, head_p: 0.1, ..P0 };
+pub const CURL: Pose = Pose { hip: -0.35, chest: -0.36, bend: 1.23, neck: 1.31, head_p: 0.30, head_y: 1.33, head_r: 0.22, lid: 1.0, foot: [[-0.02, 0.0, 0.10], [0.0, 0.0, 0.14], [0.06, 0.0, 0.16], [0.02, 0.0, 0.18]], hock: 1.0, tail: 2.3, ear: -0.05, ..P0 };
+pub const SIDE: Pose = Pose { hip: -0.355, chest: -0.36, roll: 1.35, neck: 0.58, lid: 1.0, free: 1.0, foot: [[0.0, 0.10, 0.06], [0.0, 0.06, 0.10], [0.0, 0.10, 0.02], [0.0, 0.07, -0.05]], tail: 1.4, head_p: 0.1, ..P0 };
 /// belly up
-pub const BACK: Pose = Pose { hip: -0.335, chest: -0.34, roll: 2.95, free: 1.0, foot: [[0.03, 0.20, 0.05], [0.03, 0.18, 0.08], [0.07, 0.16, 0.05], [0.07, 0.18, 0.02]], tail: 1.1, head_p: -0.15, jaw: 0.35, tongue: 0.5, lid: 0.35, wag: 0.5, wag_hz: 2.6, ..P0 };
+pub const BACK: Pose = Pose { hip: -0.335, chest: -0.34, roll: 2.95, neck: 1.05, free: 1.0, foot: [[0.03, 0.20, 0.05], [0.03, 0.18, 0.08], [0.07, 0.16, 0.05], [0.07, 0.18, 0.02]], tail: 1.1, head_p: -0.15, jaw: 0.35, tongue: 0.5, lid: 0.35, wag: 0.5, wag_hz: 2.6, ..P0 };
 pub const BOW: Pose = Pose { hip: 0.03, chest: -0.30, fwd: -0.07, foot: [[0.02, 0.0, 0.14], [0.02, 0.0, 0.14], [0.02, 0.0, 0.0], [0.02, 0.0, 0.0]], neck: -0.30, head_p: -0.20, tail: 0.0, wag: 0.9, wag_hz: 3.4, jaw: 0.3, tongue: 0.4, ..P0 };
 pub const SNIFF: Pose = Pose { chest: -0.10, neck: 1.25, head_p: 0.75, tail: 0.3, ..P0 };
 pub const DIG: Pose = Pose { hip: 0.02, chest: -0.17, neck: 0.75, head_p: 0.55, tail: 0.0, wag: 0.5, ..P0 };

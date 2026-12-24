@@ -17,6 +17,11 @@ struct Paw {
     /// 0..1 while in the air, none when planted
     air: Option<f32>,
     lift: f32,
+    land: Vec2,
+    duration: f32,
+    height: f32,
+    stance: f32,
+    swinging: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -50,6 +55,13 @@ pub struct Body {
     pub stiff: f32,
     paws: [Paw; 4],
     phase: f32,
+    turn_speed: f32,
+    steering: f32,
+    stride_weight: f32,
+    breath_phase: f32,
+    accents: [f32; 5],
+    landing: Spring2,
+
     gait: f32,
     ears: [Spring2; 2],
     tail: Spring2,
@@ -76,6 +88,10 @@ pub struct Body {
 pub fn wrap(a: f32) -> f32 {
     (a + PI).rem_euclid(TAU) - PI
 }
+pub fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t*t*t*(10.0 + t*(6.0*t - 15.0))
+}
 pub fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -84,14 +100,16 @@ pub fn ease(t: f32) -> f32 {
 impl Body {
     pub fn new(pos: Vec2) -> Body {
         let rig = Rig::load();
-        let solved = rig::solve(&rig, &rig::STAND, &Extra::default());
+        let feet = std::array::from_fn(|i| rig::home(&rig,i));
+        let solved = rig::solve(&rig, &rig::STAND, &Extra { feet, ..Default::default() });
         let mut s = Body {
             rig, pos, y: 0.0, vy: 0.0, yaw: 0.5, vel: Vec2::ZERO, pose: rig::STAND, rate: [0.0; POSE_LEN], target: rig::STAND, stiff: 9.0,
-            paws: [Paw { at: Vec2::ZERO, from: Vec2::ZERO, air: None, lift: 0.0 }; 4],
-            phase: 0.0, gait: 0.0, ears: Default::default(), tail: Default::default(), tag: Default::default(), last_head: Vec3::ZERO, last_head_v: Vec3::ZERO,
+            paws: [Paw { at: Vec2::ZERO, from: Vec2::ZERO, air: None, lift: 0.0, land: Vec2::ZERO, duration: 0.2, height: 0.0, stance: 0.0, swinging: false }; 4],
+            phase: 0.0, turn_speed: 0.0, steering: 0.0, stride_weight: 0.0, breath_phase: 0.0, accents: [0.0; 5], landing: Default::default(), gait: 0.0, ears: Default::default(), tail: Default::default(), tag: Default::default(), last_head: Vec3::ZERO, last_head_v: Vec3::ZERO,
             wag_phase: 0.0, time: 0.0, blink: 0.0, next_blink: 2.0, eye: Vec2::ZERO, breath_hz: 0.35, shake: 0.0, shake_head: 0.0, paddle: 0.0, chew: 0.0, pant: 0.0, step_sound: false, solved, motion: 1.0,
         };
         s.replant();
+        s.last_head = s.joint(rig::b::HEAD);
         s
     }
 
@@ -113,12 +131,17 @@ impl Body {
         rig::home(&self.rig, i) + Vec3::new(f[0] * sg, 0.0, f[2])
     }
 
-    /// Put all four paws straight where they belong (after being carried).
+    /// Initialize floor anchors when spawning or staging a shot.
     pub fn replant(&mut self) {
         for i in 0..4 {
             let at = self.to_world(self.want(i));
-            self.paws[i] = Paw { at, from: at, air: None, lift: 0.0 };
+            self.paws[i] = Paw { at, from: at, air: None, lift: 0.0, land: Vec2::ZERO, duration: 0.2, height: 0.0, stance: 0.0, swinging: false };
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn planted(&self, i: usize) -> bool {
+        self.paws[i].air.is_none() && self.y == 0.0 && self.pose.free < 0.001 && self.pose.foot[i][1].abs() < 0.001
     }
 
     pub fn model(&self) -> Mat4 {
@@ -136,19 +159,53 @@ impl Body {
     }
 
     /// Turn towards a heading at up to `rate` radians a second.
-    pub fn turn(&mut self, to: f32, rate: f32, dt: f32) -> f32 {
+    pub fn turn(&mut self, to: f32, rate: f32, _dt: f32) -> f32 {
         let d = wrap(to - self.yaw);
-        self.yaw = wrap(self.yaw + d.clamp(-rate * dt, rate * dt));
+        self.steering = (d * 10.0).clamp(-rate, rate);
         d
     }
 
+    pub fn spin(&mut self, speed: f32) {
+        self.steering = speed;
+    }
+
+    pub fn land(&mut self, speed: f32) {
+        // The front takes the weight first. The hips follow through.
+        self.landing.v -= Vec2::new(0.65, 0.3) * speed.min(4.0);
+    }
+
     pub fn step(&mut self, dt: f32) {
+        let speed_change = (self.steering - self.turn_speed) * (1.0 - (-dt * 23.0).exp());
+        self.turn_speed += speed_change.clamp(-55.0*dt,55.0*dt);
+        self.yaw = wrap(self.yaw + self.turn_speed * dt);
+        self.steering = 0.0;
+        self.landing.step(Vec2::ZERO, 155.0, 19.0, dt);
+        for (amp, target) in self.accents.iter_mut().zip([self.pant,self.chew,self.shake,self.shake_head,self.paddle]) {
+            *amp += (target - *amp) * (1.0 - (-dt * 18.0).exp());
+        }
+        let [pant,chew,shake,shake_head,paddle] = self.accents;
         self.time += dt;
         self.pos += self.vel * dt;
         // ---- settle into the pose: critically damped, so it eases in and out
         let k = self.stiff;
         let mut moved = 0.0f32;
-        let target = *self.target.arr();
+        // Use the nearest periodic representation, even on an interrupted roll.
+        let mut target_pose = self.target;
+        target_pose.roll = self.pose.roll + wrap(target_pose.roll - self.pose.roll);
+        // Brake before folding. Lead with the hindquarters going down,
+        // and let the shoulders push the chest off the floor on the way up.
+        if target_pose.free < 0.05 && self.y < 0.01 {
+            let settle = 1.0-ease((self.vel.length()-0.13)/1.18);
+            if target_pose.hip < -0.23 {
+                target_pose = rig::STAND.mix(&target_pose,settle);
+                if target_pose.chest < -0.22 {
+                    target_pose.chest *= 0.38+0.62*ease(-self.pose.hip/0.24);
+                }
+            } else if self.pose.chest < -0.15 && self.pose.hip < -0.2 {
+                target_pose.hip = target_pose.hip.min(-0.24*ease((-self.pose.chest-0.15)/0.17));
+            }
+        }
+        let target = *target_pose.arr();
         for ((x, v), t) in self.pose.arr_mut().iter_mut().zip(self.rate.iter_mut()).zip(target) {
             let e = (-k * dt).exp();
             let d = *x - t;
@@ -158,114 +215,121 @@ impl Body {
             moved = moved.max((nx - *x).abs());
             *x = nx;
         }
+        self.pose.roll = wrap(self.pose.roll);
         self.step_sound = false;
         // ---- gait
         let speed = self.vel.length();
-        let back = self.vel.dot(self.dir()) < -0.05;
-        let want_gait = if speed < 1.05 { 0.0 } else if speed < 2.5 { 1.0 } else { 2.0 };
-        self.gait += (want_gait - self.gait) * (1.0 - (-dt * 9.0).exp());
-        let stride = 0.30 + 0.42 * speed.powf(0.72);
-        let going = speed > 0.06 && self.pose.free < 0.5 && self.y < 0.02;
-        let (off, duty): ([f32; 4], f32) = match want_gait as i32 {
-            0 => ([0.25, 0.75, 0.0, 0.5], 0.64),
-            1 => ([0.0, 0.5, 0.5, 0.0], 0.50),
-            _ => ([0.42, 0.55, 0.0, 0.10], 0.34),
-        };
-        if going {
-            self.phase = (self.phase + speed / stride * dt).fract();
-            let cycle = stride / speed;
-            for i in 0..4 {
-                let u = (self.phase + off[i]).fract();
-                let home = self.to_world(self.want(i));
-                let air = u >= duty;
-                if air {
-                    let t = (u - duty) / (1.0 - duty);
-                    if self.paws[i].air.is_none() {
-                        self.paws[i].from = self.paws[i].at;
-                    }
-                    // land ahead, so the stance slides evenly under him
-                    let land = home + self.vel * cycle * duty * 0.5 * if back { 0.8 } else { 1.0 } + self.vel * cycle * (1.0 - duty) * (1.0 - t);
-                    self.paws[i].at = self.paws[i].from.lerp(land, ease(t));
-                    self.paws[i].lift = (PI * t).sin() * (0.045 + 0.035 * self.gait);
-                    self.paws[i].air = Some(t);
-                } else {
-                    if self.paws[i].air.take().is_some() {
-                        self.step_sound = true;
-                    }
-                    self.paws[i].lift = 0.0;
-                    // never let a planted paw get dragged too far from him
-                    let d = self.paws[i].at - home;
-                    if d.length() > 0.42 {
-                        self.paws[i].at = home + d.normalize() * 0.42;
-                    }
-                }
+        let drive = speed.max(self.turn_speed.abs() * 0.23);
+        let going = drive > 0.055 && self.pose.free < 0.4 && self.y < 0.01;
+        let gait = ease((speed-0.8)/0.57) + ease((speed-2.04)/0.95);
+        let follow = 1.0 - (-dt * 10.0).exp();
+        self.gait += (gait - self.gait) * follow;
+        self.stride_weight += (if going { (drive/1.3).min(1.0) } else { 0.0 } - self.stride_weight) * follow;
+        let trot = self.gait.min(1.0);
+        let run = (self.gait-1.0).max(0.0);
+        // Touchdowns in cycles from left hind. Lateral walk, diagonal trot,
+        // then a split hind pair followed by a leading forefoot and suspension.
+        let duty = 0.64 - 0.16*trot - 0.18*run;
+        let contacts = [0.24+0.26*trot-0.055*run, 0.74+0.26*trot-0.39*run, 0.0, 0.50-0.36*run];
+        let frequency = (0.95 + drive*0.84).min(3.18);
+        if going { self.phase = (self.phase + frequency * dt).fract(); }
+        let airborne = ease(self.y / 0.25).max(self.pose.free);
+        for (i, contact) in contacts.into_iter().enumerate() {
+            let want = self.want(i);
+            let home = self.to_world(want);
+            let phase = (self.phase - contact).rem_euclid(1.0);
+            let swing = going && phase >= duty;
+            let other = self.paws[i ^ 1].air.is_some();
+            let paw = &mut self.paws[i];
+            let error = home.distance(paw.at);
+            let missed = error > 0.225 && paw.stance > 0.07;
+            let shuffle = !going && error > 0.026 && !other && airborne < 0.05;
+            if paw.air.is_none() && (shuffle || going && (missed || swing && !paw.swinging && paw.stance > 0.045)) {
+                paw.from = paw.at;
+                paw.duration = if going { ((1.0-duty)/frequency).clamp(0.15,0.275) } else { 0.18 + error.min(0.2)*0.32 };
+                paw.height = if going { 0.042+0.032*trot+0.052*run } else { (error*0.35).clamp(0.018,0.052) };
+                paw.air = Some(0.0);
+                paw.land = home;
             }
-        } else {
-            // standing: shuffle a paw back under him when it's out of place, a diagonal pair at a time
-            for i in 0..4 {
-                let home = self.to_world(self.want(i));
-                if let Some(t) = self.paws[i].air {
-                    let t = t + dt * 5.5;
-                    if t >= 1.0 {
-                        self.paws[i] = Paw { at: home, from: home, air: None, lift: 0.0 };
-                    } else {
-                        self.paws[i].at = self.paws[i].from.lerp(home, ease(t));
-                        self.paws[i].lift = (PI * t).sin() * 0.045;
-                        self.paws[i].air = Some(t);
-                    }
-                    moved = 1.0;
-                } else if self.paws[i].at.distance(home) > 0.035 && self.paws[[1, 0, 3, 2][i]].air.is_none() {
-                    self.paws[i].from = self.paws[i].at;
-                    self.paws[i].air = Some(0.0);
-                    moved = 1.0;
-                }
+            paw.swinging = swing;
+            if let Some(t) = paw.air {
+                let u = (t + dt/paw.duration).min(1.0);
+                let ahead = if going { (paw.duration*(1.0-u)+0.46*duty/frequency).min(0.34) } else { 0.0 };
+                let (sn,cs) = (self.yaw + self.turn_speed*ahead).sin_cos();
+                let future = self.pos + Vec2::new(want.x*cs+want.z*sn, -want.x*sn+want.z*cs)
+                    + self.vel * ahead;
+                // Freeze the landing site before impact. Never restart a swing
+                // when the gait changes or the next action interrupts this one.
+                let weight = 1.0 - ease((u-0.36)/0.52);
+                paw.land = paw.land.lerp(future, if t==0.0 {1.0} else {weight*(1.0-(-dt*27.0).exp())});
+                // A short smooth acceleration ramp at either end leaves more
+                // time to pass under the body at high speed.
+                let ramp = 0.31;
+                let x = u.min(1.0-u);
+                let a = (x/ramp).min(1.0);
+                let travel = (ramp*a.powi(3)*(1.0-0.5*a)+(x-ramp).max(0.0))/(1.0-ramp);
+                paw.at = paw.from.lerp(paw.land, if u<0.5 {travel} else {1.0-travel});
+                paw.lift = 16.0 * (u*(1.0-u)).powi(2) * paw.height;
+                paw.air = (u<1.0).then_some(u);
+                paw.stance = 0.0;
+                self.step_sound |= u>=1.0 && airborne<0.05;
+                moved = 1.0;
+            } else {
+                paw.stance += dt;
+            }
+            // While completely unloaded the anchors can follow the torso.
+            // On descent keep the feet under their sockets until ground contact.
+            if airborne > 0.0 {
+                paw.at = paw.at.lerp(home, airborne);
+                paw.from = paw.from.lerp(home, airborne);
+                paw.land = paw.land.lerp(home, airborne);
+                paw.lift *= 1.0-airborne;
             }
         }
-        if self.pose.free > 0.9 || self.y > 0.05 {
-            self.replant();
-        }
-        // ---- build the frame
         let mut p = self.pose;
         let mut e = Extra { time: self.time, ..Default::default() };
-        let bob = (self.phase * TAU * 2.0).sin();
-        let run = (self.gait - 1.0).clamp(0.0, 1.0);
-        if going {
-            let g = speed.min(1.6) / 1.6;
-            p.hip += bob * 0.010 * g - 0.012 * g;
-            p.chest += -bob * 0.010 * g - 0.012 * g;
-            let gallop = (self.phase * TAU).sin() * run;
-            p.hip += gallop * 0.055;
-            p.chest -= gallop * 0.055 - 0.015 * run;
-            p.arch += (self.phase * TAU).cos() * 0.35 * run;
-            p.head_p += bob * 0.035 * g - gallop * 0.05;
-            p.neck += 0.16 * run;
-            p.tail -= 0.15 * g;
+        let a = self.phase * TAU;
+        let g = self.stride_weight;
+        let support = (2.0*a - 1.25).sin() * g * (1.0-run);
+        let bound = (a - 0.7).sin() * run * g;
+        p.hip += self.landing.p.y + 0.047*bound - g*0.022 - support*0.014;
+        p.chest += self.landing.p.x - 0.042*bound - g*0.027 - (2.0*a-1.65+2.6*(1.0-trot)).sin()*g*(1.0-run)*0.015;
+        p.arch += (a-0.6).cos()*0.28*run*g;
+        p.bend += 0.09*g*a.sin()*(1.0-run) + 0.031*self.turn_speed;
+        p.roll += 0.046*g*(a+0.55).sin() - self.turn_speed*speed.min(2.0)*0.009;
+        p.head_p += 0.032*support - bound*0.065;
+        p.neck += 0.13*run*g;
+        p.tail -= 0.15*g;
+        let idle = (1.0-g)*(1.0-p.free)*(1.0-p.lid);
+        p.fwd += 0.007*idle*(self.time*1.37).sin();
+        p.head_r += idle*(0.022*(self.time*1.9).sin()+0.012*(self.time*3.13).sin());
+        p.ear += 0.035*idle*(self.time*2.2).sin();
+        self.breath_phase = (self.breath_phase + dt*TAU*self.breath_hz).rem_euclid(TAU);
+        e.breath = self.breath_phase.sin() + pant * (self.time*TAU*4.2).sin()*0.8;
+        if pant > 0.0 {
+            p.jaw = p.jaw.max(pant * (0.42 + 0.10 * (self.time * TAU * 4.2).sin()));
+            p.tongue = p.tongue.max(pant * 0.9);
         }
-        e.breath = (self.time * TAU * self.breath_hz).sin() + self.pant * (self.time * TAU * 4.2).sin() * 0.8;
-        if self.pant > 0.05 {
-            p.jaw = p.jaw.max(self.pant * (0.42 + 0.10 * (self.time * TAU * 4.2).sin()));
-            p.tongue = p.tongue.max(self.pant * 0.9);
+        if chew > 0.0 {
+            p.jaw += chew * (0.22 + 0.22 * (self.time * 19.0).sin());
+            p.head_p += chew * 0.05 * (self.time * 9.5).sin();
         }
-        if self.chew > 0.0 {
-            p.jaw += self.chew * (0.22 + 0.22 * (self.time * 19.0).sin());
-            p.head_p += self.chew * 0.05 * (self.time * 9.5).sin();
-        }
-        if self.shake > 0.0 {
-            let s = (self.time * 46.0).sin() * self.shake;
+        if shake > 0.0 {
+            let s = (self.time * 32.0).sin() * shake;
             p.roll += s * 0.26;
-            p.head_r += (self.time * 46.0 + 0.9).sin() * self.shake * 0.55;
-            p.bend += (self.time * 46.0 - 0.8).sin() * self.shake * 0.10;
-            p.lid = 0.8;
+            p.head_r += (self.time * 32.0 + 0.9).sin() * shake * 0.44;
+            p.bend += (self.time * 32.0 - 0.8).sin() * shake * 0.10;
+            p.lid = p.lid.max(shake*0.85);
         }
-        if self.shake_head > 0.0 {
-            p.head_y += (self.time * 30.0).sin() * 0.65 * self.shake_head;
-            p.head_r += (self.time * 30.0 + 0.7).sin() * 0.3 * self.shake_head;
+        if shake_head > 0.0 {
+            p.head_y += (self.time * 22.0).sin() * 0.48 * shake_head;
+            p.head_r += (self.time * 22.0 + 0.7).sin() * 0.3 * shake_head;
         }
-        if self.paddle > 0.0 {
+        if paddle > 0.001 {
             for i in 0..4 {
                 let a = self.time * 9.0 + [0.0, PI, PI * 0.9, -0.1][i];
-                p.foot[i][2] += a.sin() * 0.085 * self.paddle;
-                p.foot[i][1] += a.cos() * 0.045 * self.paddle;
+                p.foot[i][2] += a.sin() * 0.085 * paddle;
+                p.foot[i][1] += a.cos() * 0.045 * paddle;
             }
         }
         // blinking
@@ -283,20 +347,22 @@ impl Body {
             // his own space is lifted with him; the floor stays where it is
             e.feet[i] = Vec3::new(l.x, self.paws[i].lift - self.y.min(0.0), l.z);
             if let Some(t) = self.paws[i].air {
-                e.toe[i] = (PI * t).sin() * (0.55 + 0.25 * self.gait);
+                e.toe[i] = (PI*t).sin().powi(2) * (0.38 + 0.17*self.gait) * (1.0-airborne);
             }
         }
-        if self.y > 0.03 {
-            // tucked up in mid-jump
-            let t = (self.y / 0.35).min(1.0);
-            let rising = (self.vy * 0.25).clamp(-1.0, 1.0);
-            p.free = p.free.max(t);
+        if self.y > 0.0 {
+            let up = ease(self.y / 0.34);
+            let rising = (self.vy * 0.36).tanh();
+            let jump = up*(1.0-p.free);
+            p.free = p.free.max(ease(self.y/0.22));
             for i in 0..4 {
-                p.foot[i][1] += 0.10 * t;
-                p.foot[i][2] += if i < 2 { 0.16 } else { -0.18 } * t;
+                let front = i < 2;
+                let lead = if i%2 == 0 {0.018} else {-0.018};
+                p.foot[i][1] += jump * if front {0.08 + 0.07*rising} else {0.07 - 0.035*rising};
+                p.foot[i][2] += jump * (lead + if front {0.105 - 0.08*rising} else {-0.115 - 0.065*rising});
             }
-            p.chest += rising * 0.09 * t;
-            p.hip -= rising * 0.09 * t;
+            p.chest += 0.058*rising*jump;
+            p.hip -= 0.061*rising*jump;
         }
         self.wag_phase += dt * TAU * self.pose.wag_hz;
         e.wag_phase = self.wag_phase;
@@ -307,6 +373,7 @@ impl Body {
         self.solved = rig::solve(&self.rig, &p, &e);
         // ---- loose bits are flung about by the head's acceleration
         let head = self.joint(rig::b::HEAD);
+        if self.time <= dt { self.last_head = head; }
         let v = if dt > 0.0 { (head - self.last_head) / dt } else { Vec3::ZERO };
         let v = v.clamp_length_max(14.0);
         let a = ((v - self.last_head_v) / dt.max(1e-3)).clamp_length_max(90.0);
@@ -314,10 +381,10 @@ impl Body {
         self.last_head_v = v;
         let (s, c) = self.yaw.sin_cos();
         let local = Vec3::new(a.x * c - a.z * s, a.y, a.x * s + a.z * c);
-        let spin = if self.shake > 0.0 || self.shake_head > 0.0 { (self.time * 38.0).sin() * 90.0 * self.shake.max(self.shake_head) } else { 0.0 };
+        let spin = if shake > 0.0 || shake_head > 0.0 { (self.time * 38.0).sin() * 90.0 * shake.max(shake_head) } else { 0.0 };
         for i in 0..2 {
             let sg = if i == 0 { 1.0 } else { -1.0 };
-            self.ears[i].step(Vec2::new(-local.x * 0.9 + sg * (-local.y * 0.75).max(-20.0) + spin, local.z * 0.9), 130.0, 11.0, dt);
+            self.ears[i].step(Vec2::new(-local.x * 0.9 + sg * (-local.y * 0.75).max(-20.0) + spin, local.z * 0.9), 122.0, 11.0, dt);
         }
         self.tail.step(Vec2::new(-local.x * 0.5 + spin * 0.3, local.z * 0.3), 120.0, 12.0, dt);
         self.tag.step(Vec2::new(-local.x * 1.4 + spin * 0.5, local.z * 1.1), 160.0, 7.0, dt);

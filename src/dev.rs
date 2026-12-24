@@ -182,11 +182,8 @@ pub fn shot(path: &str, what: &str) {
     sheet.save(path);
 }
 
-/// Play out a scene with nobody watching and print it as a film strip:
-/// `Levi --film out.png <idea or toy scene> [seconds between frames] [ppu]`
-pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
-    use crate::{app, brain::Game, catalog, save::*, world::Hold};
-    let mut r = Renderer::new().unwrap();
+fn stage(what: &str, ppu: f32) -> crate::brain::Game {
+    use crate::{brain::Game, catalog, save::*, world::Hold};
     let full = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
     let mut s = Save::default();
     for i in catalog::ITEMS {
@@ -204,7 +201,7 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
         }
     };
     let (kind, arg) = what.split_once(':').unwrap_or((what, ""));
-    if !arg.is_empty() {
+    if !arg.is_empty() && kind != "trick" {
         for a in arg.split(',') {
             g.take_out(a, false);
         }
@@ -212,11 +209,30 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
         for (i, t) in g.w.things.iter_mut().enumerate() {
             t.pos.x = 7.6 + i as f32 * 1.2;
         }
+        g.l.parked = true;
         run(&mut g, 1.2);
+        g.l.parked = false;
     }
     g.command(Cmd::Come);
     g.l.todo.clear();
     match kind {
+        "retrieve" => {
+            // A side view keeps the jaws, the floor contact and the turn visible.
+            let id = g.w.things[0].id;
+            let kind = g.w.things[0].kind;
+            g.w.remove(id);
+            let p = g.l.body.pos;
+            let id = g.w.spawn(kind, Vec3::new(p.x+1.52, crate::world::World::radius(kind)+0.02, p.y));
+            g.w.cursor = Vec2::new(715.0,610.0);
+            use crate::brain::Do;
+            g.l.todo.extend([Do::GoThing(id,crate::body::TROT,0.38), Do::Take(id), Do::BringIt(0.0)]);
+        }
+        "settle" => {
+            use crate::brain::Do;
+            g.w.cursor = Vec2::new(1500.0,620.0);
+            g.l.todo.extend([Do::Face(g.l.body.pos+Vec2::X),Do::Be(rig::SIT,1.3),Do::Be(rig::LIE,1.4),
+                Do::Be(rig::HEAD_DOWN,1.0),Do::Be(rig::CURL,1.9),Do::Be(rig::LIE,0.85),Do::Be(rig::STAND,1.25)]);
+        }
         "throw" => {
             let id = g.w.things[0].id;
             g.w.kick(id, Vec3::new(3.0, 3.6, -3.0), Vec3::splat(4.0));
@@ -227,6 +243,8 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
             t.hold = Hold::Cursor;
             t.age = 1.0;
         }
+        "tempt" => g.w.things[0].hold = Hold::Cursor,
+        "critter" => { g.w.things[0].on=8.0; g.idea("critter"); }
         "held" => g.pick_up(),
         "bath" => g.command(Cmd::Bath),
         "course" => g.command(Cmd::Course),
@@ -242,6 +260,16 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
         }
         k => g.idea(Box::leak(k.to_string().into_boxed_str())),
     }
+    g
+}
+
+/// Play out a scene with nobody watching and print it as a film strip:
+/// `Levi --film out.png <idea or toy scene> [seconds between frames] [ppu]`
+pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
+    use crate::app;
+    let mut r = Renderer::new().unwrap();
+    let mut g = stage(what, ppu);
+    let kind = what.split(':').next().unwrap();
     // `--film some_folder/ ...` writes every frame at a steady camera instead of a sheet
     let reel = out.ends_with('/');
     let n = if reel { std::env::var("FRAMES").ok().and_then(|f| f.parse().ok()).unwrap_or(120) } else { 16 };
@@ -249,8 +277,13 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
     let mut sheet = if reel { Sheet::new(960, 600) } else { Sheet::new(1600, 1200) };
     let eye = g.w.to_screen(Vec3::new(g.l.body.pos.x, 0.45, g.l.body.pos.y));
     for i in 0..n {
-        run(&mut g, gap);
-        let t = i as f32 * gap;
+        // Round cumulative time, so .0333 is two physics ticks, not one.
+        let frame = |n: u32| (n as f32 * gap * 60.0).round() as u32;
+        for _ in frame(i)..frame(i+1) {
+            g.update(1.0 / 60.0);
+        }
+        let t = (i + 1) as f32 * gap;
+        if kind=="held" && t>=3.0 && g.l.held { g.put_down(None); }
         match kind {
             "tug" => g.w.cursor = Vec2::new(1150.0 + 130.0 * (t * 2.0).sin(), 560.0),
             "held" => {
@@ -287,7 +320,7 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
         if reel {
             let q = RECT { left: eye.x as i32 - 480, top: eye.y as i32 - 300, right: eye.x as i32 + 480, bottom: eye.y as i32 + 300 };
             r.draw(q, g.w.ppu, &s, &bd.solved.skin).unwrap();
-            sheet = Sheet::new(960, 600);
+
             sheet.px.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[232, 234, 238, 255]));
             sheet.paste(0, 0, 960, 600, &r.read(960, 600));
             let _ = std::fs::create_dir_all(out);
@@ -304,4 +337,163 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
         return;
     }
     std::fs::write(out, crate::photos::png(sheet.w, sheet.h, &sheet.px)).unwrap();
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+    use crate::rig::{b, N};
+    const SCENES: &[&str] = &[
+        "retrieve:stick","settle","wander","sit","lie","nap","chase","sniff","toy:plush_duck","bring:tennis_ball",
+        "zoom","dig","scratch","stretch","tail","love","hungry","hide","bark","roll","present",
+        "hydrant:fire_hydrant","pool:kiddie_pool","leaves:leaf_pile","box:cardboard_box","den:crate_den",
+        "obstacle:agility_jump","sprinkler:sprinkler","butterfly:butterfly","critter:windup_mouse",
+        "launcher:ball_launcher,tennis_ball","photo","course:agility_jump","held","bath:kiddie_pool",
+        "throw:old_soccer_ball","throw:frisbee","eat:kibble","tug:rope","tempt:tennis_ball",
+        "trick:roll","trick:paw","trick:spin","trick:speak","trick:beg","trick:bow","trick:dead",
+    ];
+
+    #[test]
+    fn scene_smoothness() {
+        for hz in [60,30] {
+            let dt = 1.0 / hz as f32;
+            let mut worst = [0.0f32; 5];
+            for &name in SCENES {
+                let mut g = stage(name, 170.0);
+                let mut prev = std::array::from_fn::<_,N,_>(|j| g.l.body.joint(j));
+                let mut last = [Vec3::ZERO; N];
+                let mut rotation = g.l.body.solved.rot;
+                let mut angle = (0.0f32,0,0);
+                let mut planted = [false; 4];
+                let mut toy: Option<(u32,Vec3,Vec3)> = None;
+                let mut peak = [0.0f32; 5];
+                let mut when = [(0,0); 5];
+                let secs = match name {"hide" => 47, "nap" | "lie" => 30, "photo" => 22, _ => 13};
+                for frame in 0..hz*secs {
+                    let time = frame as f32 * dt;
+                    match name {
+                        "held" if frame == 3*hz => g.put_down(None),
+                        "held" | "tug:rope" | "tempt:tennis_ball" => {
+                            g.w.cursor = Vec2::new(990.0 + 170.0 * (time*2.0).sin(), 530.0);
+                            g.w.cursor_v = Vec2::new(340.0 * (time*2.0).cos(), 0.0);
+                        }
+                        "bath:kiddie_pool" => {
+                            g.w.cursor = g.w.to_screen(g.l.body.joint(b::SPINE));
+                            g.w.cursor_v = Vec2::new(400.0,0.0);
+                        }
+                        _ => {}
+                    }
+                    let old = g.w.things.first().map(|t| {
+                        let bite = if name=="tug:rope" && g.l.mouth.is_none() {crate::world::ROPE_N-1-t.hold_end} else {t.bite};
+                        (t.id, g.w.bead(t,bite))
+                    });
+                    g.update(dt);
+                    if std::mem::take(&mut g.want_photo) {
+                        g.add_photo(crate::photos::Src::Baked(0), 0, Vec2::new(300.0,220.0));
+                    }
+                    let bd = &g.l.body;
+                    let mut record = |i:usize, v:f32, j:usize| {
+                        assert!(v.is_finite(), "{name} {frame} {j}");
+                        if v > peak[i] { peak[i]=v; when[i]=(frame,j); }
+                    };
+                    for (i,j) in [15,18,22,26].into_iter().enumerate() {
+                        let down = bd.planted(i);
+                        if down && planted[i] {
+                            let d = bd.joint(j)-prev[j];
+                            record(4, Vec2::new(d.x,d.z).length(), j);
+                        }
+                        planted[i]=down;
+                    }
+                    for j in 0..N {
+                        let q = bd.solved.rot[j];
+                        let change = rotation[j].angle_between(q);
+                        if change>angle.0 { angle=(change,frame,j); }
+                        rotation[j]=q;
+                        let p = bd.joint(j);
+                        let delta = p-prev[j];
+                        record(0,delta.length(),j);
+                        if frame>0 {record(1,(delta-last[j]).length(),j);}
+                        last[j]=delta;
+                        prev[j]=p;
+                    }
+                    if let Some(t) = g.l.mouth.and_then(|id| g.w.get(id)) {
+                        let p=g.w.bead(t,t.bite);
+                        if let Some((id,q,d))=toy.filter(|(id,_,_)| *id==t.id) {
+                            let step:Vec3=p-q;
+                            record(2,step.length(),0);
+                            record(3,(step-d).length(),0);
+                            toy=Some((id,p,step));
+                        } else {
+                            let step=p-old.filter(|(id,_)| *id==t.id).map_or(p,|(_,q)| q);
+                            record(2,step.length(),0);
+                            toy=Some((t.id,p,step));
+                        }
+                    } else { toy=None; }
+                }
+                println!("motion {hz} {name} {peak:.5?} {when:?} rot={angle:.4?}");
+                for i in 0..5 { worst[i]=worst[i].max(peak[i]); }
+            }
+            println!("worst {hz} {worst:.6?}");
+        }
+    }
+
+    #[test]
+    fn ground_contact_for_every_portable_toy() {
+        use crate::{brain::Do, catalog::{self,Cat,Shape}};
+        let mut failures = vec![];
+        for k in catalog::of(Cat::Toy).filter(|k| !matches!(k.shape,Shape::Fixed(_))) {
+            let mut g=stage(&format!("retrieve:{}",k.id),170.0);
+            let mut caught = false;
+            let mut opened = false;
+            let mut released = false;
+            for frame in 0..720 {
+                let taking = matches!(g.l.todo.front(),Some(Do::Take(_)));
+                opened |= taking && g.l.body.pose.jaw>0.55;
+                let before = g.l.mouth;
+                g.update(1.0/60.0);
+                if let Some(id) = g.l.mouth {
+                    let t=g.w.get(id).unwrap();
+                    let p=g.w.bead(t,t.bite);
+                    let gap=p.distance(g.l.body.mouth().0);
+                    if before.is_none() {
+                        println!("bite {} {frame} {gap:.3}",k.id);
+                        assert!(taking && opened && gap<0.075,"{} {frame} {gap}",k.id);
+                        caught=true;
+                    }
+                } else if before.is_some() { released=true; break; }
+            }
+            if !caught || !released { failures.push(k.id); }
+        }
+        assert!(failures.is_empty(),"missed pickups or releases: {failures:?}");
+    }
+
+    #[test]
+    fn steady_gaits_and_idle() {
+        use crate::body::{WALK,TROT,RUN};
+        for speed in [WALK,TROT,RUN] {
+            let mut bd=Body::new(Vec2::ZERO);
+            bd.vel=bd.dir()*speed;
+            let mut count=[0;4];
+            let mut order=vec![];
+            let mut previous=[false;4];
+            for frame in 0..540 {
+                bd.step(1.0/60.0);
+                for i in 0..4 {
+                    let planted=bd.planted(i);
+                    if frame>=120 && planted {
+                        count[i]+=1;
+                        if !previous[i] { order.push((i,frame)); }
+                    }
+                    previous[i]=planted;
+                }
+            }
+            println!("gait {speed} {:?} {:?}",count.map(|n| n as f32/420.0),&order[..order.len().min(16)]);
+        }
+        for pose in [rig::SIT,rig::CURL] {
+            let mut bd=Body::new(Vec2::ZERO);
+            bd.target=pose;
+            for _ in 0..240 {bd.step(1.0/60.0);}
+            assert!(bd.motion<=0.5);
+        }
+    }
 }

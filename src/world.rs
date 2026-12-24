@@ -1030,11 +1030,11 @@ impl World {
     }
 
     /// Hold something at his mouth.
-    pub fn carry(&mut self, id: u32, at: Vec3, q: Quat, v: Vec3) {
+    pub fn carry(&mut self, id: u32, at: Vec3, q: Quat, v: Vec3, from: Vec3, rotation: Quat, weight: f32) {
         let Some(t) = self.things.iter_mut().find(|t| t.id == id) else { return };
         if let Some(&h) = t.chain.get(t.bite) {
             if let Some(b) = self.phys.bodies.get_mut(h) {
-                b.set_translation(v3(at), true);
+                b.set_translation(v3(from.lerp(at, weight)), true);
                 b.set_linvel(v3(v), true);
             }
             return;
@@ -1049,8 +1049,8 @@ impl World {
             Shape::Box(x, y, z) if z > x && z > y => Quat::from_rotation_y(1.57),
             _ => Quat::IDENTITY,
         };
-        t.pos = at + off;
-        t.rot = q * turn;
+        t.pos = from.lerp(at + off, weight);
+        t.rot = rotation.slerp(q * turn, weight).normalize();
         if let Some(b) = t.body.and_then(|h| self.phys.bodies.get_mut(h)) {
             b.set_translation(v3(t.pos), false);
             b.set_rotation(na::UnitQuaternion::from_quaternion(na::Quaternion::new(t.rot.w, t.rot.x, t.rot.y, t.rot.z)), false);
