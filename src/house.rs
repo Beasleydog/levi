@@ -793,7 +793,7 @@ impl House {
                     let on = mood(&self.s.settings) == Some(i);
                     let (r, q) = ui.allocate_exact_size(vec2(w, w * 0.92 + 58.0), Sense::click());
                     let p = ui.painter();
-                    p.rect(r, 14, CARD, Stroke::new(if on { 2.5 } else { 1.0 }, if on { TAG } else if q.hovered() { TAN } else { LINE }), StrokeKind::Inside);
+                    p.rect(r, 14, CARD, Stroke::new(if on { 2.5_f32 } else { 1.0 }, if on { TAG } else if q.hovered() { TAN } else { LINE }), StrokeKind::Inside);
                     let pic = Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(w - 10.0, w * 0.92 - 10.0));
                     p.rect_filled(pic, 10, m.2);
                     if let Some(t) = self.moods.get(i) {

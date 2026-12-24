@@ -16,7 +16,7 @@ VO vs(VI i, uint shell : SV_InstanceID) {
     if (tint.w < .5 && i.p.y > .30 && i.p.y < .78 && i.p.z > -.40 && i.p.z < .40) fur = min(fur, .022);
     // shorter where his tag and bandana hang, and trimmed above the eyes so he looks out from under it kindly
     float bib = length((i.p - float3(0, .565, .36)) * float3(1, .8, 1));
-    fur = min(fur, .024 + .30 * max(0, bib - .10));
+    fur = min(fur, .015 + .26 * max(0, bib - .10));
     float brow = length(float3(abs(i.p.x), i.p.yz) - float3(.072, .872, .415));
     fur = min(fur, .010 + .26 * max(0, brow - .035));
     p += rn * h * fur;

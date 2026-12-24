@@ -91,7 +91,7 @@ main = soften(blob(body, .0168, .046, coat, COAT, soft=.032))
 for i, (x, y, z) in enumerate(main.v):
     neck = smooth(.49, .60, y) * smooth(.10, .22, z)
     tail = smooth(-.349, -.407, z)
-    length = 89 + 76 * smooth(.04, .14, y) + 52 * tail - 96 * neck
+    length = 89 + 76 * smooth(.04, .14, y) + 52 * tail - 38 * neck
     main.mat[i] = (length, 25, 0, 0)
     bib = smooth(.058, .006, abs(x)) * smooth(.248, .285, z) * smooth(.562, .420, y)
     main.col[i] *= 1 + 1.45 * bib

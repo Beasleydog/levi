@@ -61,6 +61,9 @@ pub struct Body {
     breath_phase: f32,
     accents: [f32; 5],
     landing: Spring2,
+    pub leap_phase: Option<f32>,
+    hind_load: f32,
+    last_turn: f32,
 
     gait: f32,
     ears: [Spring2; 2],
@@ -103,6 +106,7 @@ impl Body {
         let feet = std::array::from_fn(|i| rig::home(&rig,i));
         let solved = rig::solve(&rig, &rig::STAND, &Extra { feet, ..Default::default() });
         let mut s = Body {
+            leap_phase: None, hind_load: 0.0, last_turn: 0.0,
             rig, pos, y: 0.0, vy: 0.0, yaw: 0.5, vel: Vec2::ZERO, pose: rig::STAND, rate: [0.0; POSE_LEN], target: rig::STAND, stiff: 9.0,
             paws: [Paw { at: Vec2::ZERO, from: Vec2::ZERO, air: None, lift: 0.0, land: Vec2::ZERO, duration: 0.2, height: 0.0, stance: 0.0, swinging: false }; 4],
             phase: 0.0, turn_speed: 0.0, steering: 0.0, stride_weight: 0.0, breath_phase: 0.0, accents: [0.0; 5], landing: Default::default(), gait: 0.0, ears: Default::default(), tail: Default::default(), tag: Default::default(), last_head: Vec3::ZERO, last_head_v: Vec3::ZERO,
@@ -171,7 +175,8 @@ impl Body {
 
     pub fn land(&mut self, speed: f32) {
         // The front takes the weight first. The hips follow through.
-        self.landing.v -= Vec2::new(0.65, 0.3) * speed.min(4.0);
+        self.landing.v.x -= 0.63 * speed.min(4.0);
+        self.hind_load = speed.min(4.0);
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -179,7 +184,9 @@ impl Body {
         self.turn_speed += speed_change.clamp(-55.0*dt,55.0*dt);
         self.yaw = wrap(self.yaw + self.turn_speed * dt);
         self.steering = 0.0;
-        self.landing.step(Vec2::ZERO, 155.0, 19.0, dt);
+        self.landing.step(Vec2::new(0.0, -6.5*self.hind_load), 155.0, 19.0, dt);
+        self.hind_load *= (-dt*12.0).exp();
+        let leap = self.leap_phase.take();
         for (amp, target) in self.accents.iter_mut().zip([self.pant,self.chew,self.shake,self.shake_head,self.paddle]) {
             *amp += (target - *amp) * (1.0 - (-dt * 18.0).exp());
         }
@@ -192,14 +199,19 @@ impl Body {
         // Use the nearest periodic representation, even on an interrupted roll.
         let mut target_pose = self.target;
         target_pose.roll = self.pose.roll + wrap(target_pose.roll - self.pose.roll);
-        // Brake before folding. Lead with the hindquarters going down,
-        // and let the shoulders push the chest off the floor on the way up.
-        if target_pose.free < 0.05 && self.y < 0.01 {
+        // Lower the elbows before folding the haunches or rolling onto a side.
+        // Keep the pelvis down until the shoulders push up on rising.
+        if self.y < 0.01 && (target_pose.free < 0.05 || target_pose.chest < -0.28) {
             let settle = 1.0-ease((self.vel.length()-0.13)/1.18);
             if target_pose.hip < -0.23 {
                 target_pose = rig::STAND.mix(&target_pose,settle);
                 if target_pose.chest < -0.22 {
-                    target_pose.chest *= 0.38+0.62*ease(-self.pose.hip/0.24);
+                    let fold = ease((-self.pose.chest-0.035)/0.21);
+                    target_pose.hip *= 0.29+0.71*fold;
+                    target_pose.roll = self.pose.roll + (target_pose.roll-self.pose.roll)*fold;
+                    target_pose.free *= fold;
+                } else {
+                    target_pose.hip *= 0.58+0.42*ease(self.pose.hock/0.63);
                 }
             } else if self.pose.chest < -0.15 && self.pose.hip < -0.2 {
                 target_pose.hip = target_pose.hip.min(-0.24*ease((-self.pose.chest-0.15)/0.17));
@@ -229,7 +241,7 @@ impl Body {
         let run = (self.gait-1.0).max(0.0);
         // Touchdowns in cycles from left hind. Lateral walk, diagonal trot,
         // then a split hind pair followed by a leading forefoot and suspension.
-        let duty = 0.64 - 0.16*trot - 0.18*run;
+        let duty = 0.64 - 0.16*trot - 0.23*run;
         let contacts = [0.24+0.26*trot-0.055*run, 0.74+0.26*trot-0.39*run, 0.0, 0.50-0.36*run];
         let frequency = (0.95 + drive*0.84).min(3.18);
         if going { self.phase = (self.phase + frequency * dt).fract(); }
@@ -264,7 +276,7 @@ impl Body {
                 paw.land = paw.land.lerp(future, if t==0.0 {1.0} else {weight*(1.0-(-dt*27.0).exp())});
                 // A short smooth acceleration ramp at either end leaves more
                 // time to pass under the body at high speed.
-                let ramp = 0.31;
+                let ramp = 0.31 - 0.115*run;
                 let x = u.min(1.0-u);
                 let a = (x/ramp).min(1.0);
                 let travel = (ramp*a.powi(3)*(1.0-0.5*a)+(x-ramp).max(0.0))/(1.0-ramp);
@@ -304,6 +316,17 @@ impl Body {
         p.fwd += 0.007*idle*(self.time*1.37).sin();
         p.head_r += idle*(0.022*(self.time*1.9).sin()+0.012*(self.time*3.13).sin());
         p.ear += 0.035*idle*(self.time*2.2).sin();
+        let rest = (1.0-g)*ease(-p.hip/0.30);
+        let shift = rest*(self.time*0.87).sin();
+        p.roll += 0.024*shift;
+        p.bend += 0.033*shift;
+        let glance_time = self.time.rem_euclid(5.7);
+        let glance = |t:f32| ease(t/0.12)-ease((t-0.73)/0.31);
+        let side = if self.time.rem_euclid(11.4)<5.7 {1.0} else {-1.0};
+        let alert = side*rest*(1.0-p.lid);
+        let look = glance(glance_time-1.6);
+        let turn = glance(glance_time-1.77);
+        p.head_y += alert*0.105*turn;
         self.breath_phase = (self.breath_phase + dt*TAU*self.breath_hz).rem_euclid(TAU);
         e.breath = self.breath_phase.sin() + pant * (self.time*TAU*4.2).sin()*0.8;
         if pant > 0.0 {
@@ -350,7 +373,25 @@ impl Body {
                 e.toe[i] = (PI*t).sin().powi(2) * (0.38 + 0.17*self.gait) * (1.0-airborne);
             }
         }
-        if self.y > 0.0 {
+        if let Some(u) = leap {
+            // Gather under the chest, then reach out while the hocks trail.
+            let front = ease(u/0.30)*(1.0-ease((u-0.53)/0.39));
+            let rear = ease((u-0.09)/0.38);
+            let arc = 4.0*u*(1.0-u);
+            p.free = ease(u/0.31)*(1.0-ease((u-0.69)/0.31));
+            p.chest += 0.055*arc*(1.0-2.0*u);
+            p.hip -= 0.075*arc*(1.0-2.0*u);
+            for i in 0..4 {
+                if i<2 {
+                    p.foot[i][1] += 0.155*front;
+                    p.foot[i][2] += -0.078*front + 0.16*ease((u-0.47)/0.34);
+                    e.toe[i] += 0.68*front;
+                } else {
+                    p.foot[i][1] += rear*(0.115-0.062*ease((u-0.76)/0.24));
+                    p.foot[i][2] += -0.16 + 0.24*ease((u-0.36)/0.57);
+                }
+            }
+        } else if self.y > 0.0 {
             let up = ease(self.y / 0.34);
             let rising = (self.vy * 0.36).tanh();
             let jump = up*(1.0-p.free);
@@ -364,12 +405,17 @@ impl Body {
             p.chest += 0.058*rising*jump;
             p.hip -= 0.061*rising*jump;
         }
+        if leap.is_none() {
+            for i in 2..4 { p.foot[i][1] += 0.016*self.hind_load; }
+        }
         self.wag_phase += dt * TAU * self.pose.wag_hz;
         e.wag_phase = self.wag_phase;
         e.ear = [self.ears[0].p, self.ears[1].p];
         e.tail = self.tail.p;
         e.tag = self.tag.p;
-        e.eye = self.eye;
+        let flick = ease((glance_time-3.1)/0.075)-ease((glance_time-3.175)/0.17);
+        e.ear[usize::from(side<0.0)].x += side*0.24*rest*flick;
+        e.eye = self.eye + Vec2::X*alert*(0.23*look-0.14*turn);
         self.solved = rig::solve(&self.rig, &p, &e);
         // ---- loose bits are flung about by the head's acceleration
         let head = self.joint(rig::b::HEAD);
@@ -382,17 +428,19 @@ impl Body {
         let (s, c) = self.yaw.sin_cos();
         let local = Vec3::new(a.x * c - a.z * s, a.y, a.x * s + a.z * c);
         let spin = if shake > 0.0 || shake_head > 0.0 { (self.time * 38.0).sin() * 90.0 * shake.max(shake_head) } else { 0.0 };
+        let head_turn = self.turn_speed + wrap(p.head_y-self.last_turn)/dt.max(0.001);
+        self.last_turn = p.head_y;
         for i in 0..2 {
             let sg = if i == 0 { 1.0 } else { -1.0 };
-            self.ears[i].step(Vec2::new(-local.x * 0.9 + sg * (-local.y * 0.75).max(-20.0) + spin, local.z * 0.9), 122.0, 11.0, dt);
+            self.ears[i].step(Vec2::new(-local.x * 0.9 + sg * (-local.y * 0.75).max(-20.0) + spin, local.z * 0.9 + sg*3.4*head_turn.clamp(-9.0,9.0)), 132.0, 13.0, dt);
         }
-        self.tail.step(Vec2::new(-local.x * 0.5 + spin * 0.3, local.z * 0.3), 120.0, 12.0, dt);
+        self.tail.step(Vec2::new(-local.x * 0.35 + spin * 0.3 + 5.2*self.turn_speed, local.z * 0.46), 96.0, 11.5, dt);
         self.tag.step(Vec2::new(-local.x * 1.4 + spin * 0.5, local.z * 1.1), 160.0, 7.0, dt);
         // ---- is anything worth redrawing?
         let loose = self.ears[0].v.length() + self.tag.v.length() * 0.5 + self.tail.v.length();
         self.motion = if going || self.y > 0.0 || self.shake > 0.0 || self.shake_head > 0.0 || self.paddle > 0.0 || self.chew > 0.0 || moved > 0.004 {
             1.0
-        } else if self.pose.wag > 0.08 || self.pant > 0.1 || self.blink > 0.0 || loose > 0.4 || moved > 0.0006 {
+        } else if self.pose.wag > 0.08 || self.pant > 0.1 || self.blink > 0.0 || loose > 0.4 || moved > 0.0006 || rest*(look+turn+flick)>0.01 {
             0.5
         } else {
             0.0

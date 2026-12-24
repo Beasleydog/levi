@@ -1471,14 +1471,17 @@ impl Game {
                 }
                 let to = self.w.clamp(to,0.32,TALL);
                 let distance = self.l.from.distance(to);
-                let load = 0.21;
+                let load = 0.27;
                 let flight = s.max(distance/3.5);
                 let u = ((t-load)/flight).clamp(0.0,1.0);
                 if distance>0.1 { bd.turn(yaw_to(self.l.from,to),7.0,dt); }
                 bd.stiff = 16.0;
                 if t < load {
                     bd.vel *= (-dt*17.0).exp();
-                    bd.target = Pose { hip:-0.117, chest:-0.125, fwd:-0.045, head_p:-0.10, tail:0.55, ..rig::STAND };
+                    let push = body::ease((t-0.16)/0.11);
+                    bd.target = Pose { hip:-0.15, chest:-0.14+0.17*push, fwd:-0.056+0.09*push,
+                        foot:[[0.0;3],[0.0;3],[0.015,0.0,0.078],[0.015,0.0,0.078]],
+                        head_p:-0.10, tail:0.55, ..rig::STAND };
                     return false;
                 }
                 if t < load+dt { self.l.from=me; }
@@ -1488,6 +1491,7 @@ impl Game {
                 let height = h*y*y + self.l.jump_origin*(1.0-x);
                 bd.vy = (height-bd.y)/dt.max(0.001);
                 bd.y = height;
+                bd.leap_phase = Some(u);
                 bd.vel = (self.l.from.lerp(to,x)-me)/dt.max(0.001);
                 bd.target = Pose { neck:0.08, head_p:0.13*(u-0.5), tail:0.64, ear:0.25, ..rig::STAND };
                 if u >= 1.0 {
@@ -1831,6 +1835,7 @@ impl Game {
         let (y, thrown) = (t.pos.y, t.thrown > 0.0);
         let me = self.l.body.pos;
         self.l.look = Some((p, y));
+        let wear = t.wear;
         // snapped out of the air
         if thrown && y > 0.35 && t.pos.distance(self.l.body.mouth().0) < 0.115 {
             self.reward(Stat::Catch, 2);
@@ -1858,18 +1863,34 @@ impl Game {
         let height = if k.does == Does::Bowl {0.105} else {y};
         let mut reach = Self::reach(height);
         reach.jaw = 0.22;
+        // Use consumed food as the clock so the first dip waits for contact.
+        let secs = if k.does == Does::Bowl { 5.0 } else { 0.9 + k.joy * 3.0 };
+        let bite = wear*secs;
+        let pause = body::ease((bite-2.04)/0.20)-body::ease((bite-2.61)/0.22);
+        if self.l.body.chew > 0.0 {
+            let beat = bite*8.8 + 0.82*(bite*3.7).sin();
+            let lift = (0.5-0.5*beat.cos())*(1.0-pause)+pause;
+            reach.neck -= 0.16*lift;
+            reach.head_p -= 0.13*lift;
+            reach.head_y = 0.105*(bite*3.3).sin();
+            reach.chest += 0.033*lift-0.012;
+            reach.fwd += 0.022*(1.0-lift);
+            reach.jaw = 0.075;
+            reach.tongue = 0.85*(body::ease((bite-2.30)/0.09)-body::ease((bite-2.45)/0.12));
+        }
         self.l.body.stiff = 13.0;
         self.l.body.vel = (p-me).normalize_or_zero()*((p.distance(me)-0.46)*6.0).clamp(-0.65,0.65);
         self.l.set(reach);
-        if self.l.body.mouth().0.distance(Vec3::new(p.x,height,p.y))>0.095 { return false; }
-        self.l.body.chew = 1.0;
-        let secs = if k.does == Does::Bowl { 5.0 } else { 0.9 + k.joy * 3.0 };
+        let gap = self.l.body.mouth().0.distance(Vec3::new(p.x,height,p.y));
+        if gap > 0.22 { self.l.body.chew = 0.0; }
+        if self.l.body.chew == 0.0 && gap>0.095 { return false; }
+        self.l.body.chew = (1.0-0.98*pause)*(0.85+0.15*(bite*7.0).sin());
         let mut done = false;
         if let Some(t) = self.w.get_mut(id) {
             t.wear += dt / secs;
             done = t.wear >= 1.0;
         }
-        if self.w.rng.chance(dt * 5.0) {
+        if pause < 0.35 && self.w.rng.chance(dt * 5.0) {
             self.w.burst(Vec3::new(p.x, 0.06, p.y), 1, Q::Dot, [0.70, 0.48, 0.28, 1.0], 0.010, 0.8);
             self.snd.push(Snd::Munch);
         }
