@@ -5,7 +5,7 @@ use crate::body::{self, wrap, Body, RUN, TROT, WALK};
 use crate::catalog::{self, Cat, Does};
 use crate::render::{cam, Q};
 use crate::rig::{self, b, Pose};
-use crate::save::{Cmd, Goal, Save, Stat};
+use crate::save::{self, Cmd, Goal, Save, Stat};
 use crate::sound::Snd;
 use crate::world::{Hold, Noise, Photo, World, ROPE_N, TALL};
 use glam::{Quat, Vec2, Vec3};
@@ -268,7 +268,7 @@ impl Game {
                 h.found = true;
                 let at = self.l.head();
                 self.w.say(at, "Found him!", [1.0, 0.85, 0.3, 1.0]);
-                self.reward(Stat::Seek, 8);
+                self.reward(Stat::Seek, 4);
                 self.snd.push(Snd::Bark);
                 self.plan([Do::Leap(self.l.body.pos, 0.35, 0.5), Do::Spin(0.6), Do::Be(rig::BOW, 1.2)]);
                 return;
@@ -383,7 +383,7 @@ impl Game {
     }
 
     pub fn reward(&mut self, stat: Stat, base: u32) {
-        let base = if stat == Stat::Dig && self.s.wearing.contains_key("backpack") { base + 3 } else { base };
+        let base = if stat == Stat::Dig && self.s.wearing.contains_key("backpack") { base + 2 } else { base };
         let n = self.s.did(stat, base);
         self.s.bond = (self.s.bond + 0.0025).min(1.0);
         let at = self.l.head();
@@ -839,7 +839,7 @@ impl Game {
             let p = &mut self.w.photos[i];
             if !p.seen && !p.hauled && (p.hover || p.held) {
                 p.seen = true;
-                self.reward(Stat::Photo, 5);
+                self.reward(Stat::Photo, 3);
                 if !self.busy() && !self.l.parked {
                     self.plan([Do::Hearts(3), Do::Be(Pose { wag: 1.0, wag_hz: 3.4, ..rig::STAND }, 1.6)]);
                 }
@@ -957,7 +957,7 @@ impl Game {
             self.w.hearts(at, 1);
         }
         if l.pet_time > 3.0 && l.pet_time - dt <= 3.0 {
-            self.reward(Stat::Pet, 3);
+            self.reward(Stat::Pet, 1);
             self.s.bond = (self.s.bond + 0.004).min(1.0);
         }
         if self.l.pet <= dt * 1.5 {
@@ -1175,7 +1175,7 @@ impl Game {
                 if d > near {
                     let to = self.w.clamp(p + (me - p).normalize_or(Vec2::Y) * 0.6, 0.35, TALL);
                     if to.distance(me) > 0.15 {
-                        self.go(to, if d > 2.2 { RUN * 0.8 } else { TROT }, 0.1, dt);
+                        self.go(to, (TROT + (d - 1.0).max(0.0) * 2.4).min(RUN), 0.1, dt);
                         return false;
                     }
                 }
@@ -1310,7 +1310,7 @@ impl Game {
                     self.snd.push(Snd::Scratch);
                 }
                 if t > s {
-                    let base = 5 + self.w.rng.below(10) as u32;
+                    let base = 2 + self.w.rng.below(4) as u32;
                     self.reward(Stat::Dig, base);
                     return true;
                 }
@@ -1546,7 +1546,7 @@ impl Game {
                 if clean || t > s {
                     if clean {
                         self.s.needs.clean = 1.0;
-                        self.reward(Stat::Bath, 15);
+                        self.reward(Stat::Bath, 6);
                         self.tell("Squeaky clean");
                     }
                     let out = self.w.clamp(me + Vec2::new(0.2, 1.1), 0.4, TALL);
@@ -1563,7 +1563,7 @@ impl Game {
                         self.s.best_course = Some(c);
                     }
                     self.tell(&if best { format!("{c:.1}s  new best!") } else { format!("{c:.1}s") });
-                    self.reward(Stat::Course, if best { 15 } else { 8 });
+                    self.reward(Stat::Course, if best { 8 } else { 4 });
                     let at = self.l.head();
                     if best {
                         self.w.confetti(at);
@@ -1595,7 +1595,7 @@ impl Game {
                 let was = *k;
                 *k = (*k + 0.09).min(1.0);
                 let learnt = was < 1.0 && *k >= 1.0;
-                self.reward(Stat::Trick, if learnt { 26 } else { 1 });
+                self.reward(Stat::Trick, if learnt { 15 } else { 1 });
                 if learnt {
                     let name = catalog::TRICKS.iter().find(|t| t.id == tr).map_or("", |t| t.name);
                     self.tell(&format!("Learned: {name}!"));
@@ -1640,7 +1640,7 @@ impl Game {
         self.l.look = Some((p, y));
         // snapped out of the air
         if thrown && y > 0.35 && p.distance(self.l.head().xz_()) < 0.42 {
-            self.reward(Stat::Catch, 3);
+            self.reward(Stat::Catch, 2);
             self.swallow(id);
             return true;
         }
@@ -1790,11 +1790,11 @@ impl Game {
         if thrown && pos.y > 0.45 && pos.y < 1.5 && d < 0.62 && self.l.body.y == 0.0 {
             if self.w.rng.chance(0.55 + self.s.bond * 0.3) {
                 self.take(id);
-                self.reward(Stat::Catch, 3);
+                self.reward(Stat::Catch, 2);
                 let at = self.l.head();
                 self.w.burst(at, 7, Q::Sparkle, [1.0, 0.93, 0.5, 1.0], 0.035, 1.1);
                 self.l.todo.push_back(Do::Leap(self.w.clamp(me + self.l.body.vel * 0.3, 0.35, TALL), 0.42, 0.5));
-                self.finish_fetch(k.id, joy, bounces);
+                self.finish_fetch(id, k.id, joy);
                 return true;
             } else if let Some(t) = self.w.get_mut(id) {
                 t.thrown = 0.4;
@@ -1805,14 +1805,17 @@ impl Game {
         }
         if d < 0.40 && pos.y < 0.4 {
             self.l.todo.push_back(Do::Take(id));
-            self.finish_fetch(k.id, joy, bounces);
+            self.finish_fetch(id, k.id, joy);
             return true;
         }
         self.go(aim, RUN, 0.12, dt);
         false
     }
 
-    fn finish_fetch(&mut self, kind: &str, joy: f32, _b: u32) {
+    fn finish_fetch(&mut self, id: u32, kind: &str, joy: f32) {
+        // a proper throw is worth more than dropping it on his nose
+        let far = self.w.get(id).map_or(0.0, |t| self.w.flown(t));
+        let pay = 1 + (far > 0.22) as u32 + (far > 0.5) as u32;
         self.s.needs.fun = (self.s.needs.fun + 0.06 + joy * 0.05).min(1.0);
         *self.s.fond.entry(kind.into()).or_insert(0.0) += 0.03;
         let m = self.s.settings.mischief;
@@ -1822,7 +1825,7 @@ impl Game {
         } else if kind.starts_with("plush") && self.w.rng.chance(0.5) {
             self.l.todo.push_back(Do::Kill(1.4));
         }
-        self.l.todo.extend([Do::BringIt(0.0), Do::Did(Stat::Fetch, 2)]);
+        self.l.todo.extend([Do::BringIt(0.0), Do::Did(Stat::Fetch, pay)]);
     }
 
     fn tug(&mut self, id: u32, dt: f32) -> bool {
@@ -1856,7 +1859,7 @@ impl Game {
         if !yours {
             // you let go. He won
             self.tell("He wins!");
-            self.reward(Stat::Tug, 4);
+            self.reward(Stat::Tug, 2);
             if let Some(t) = self.w.get_mut(id) {
                 t.hold = Hold::Levi;
                 t.bite = bite;
@@ -1888,7 +1891,7 @@ impl Game {
         if self.l.tug > 1.0 {
             self.l.mouth = None;
             self.tell("You win!");
-            self.reward(Stat::Tug, 6);
+            self.reward(Stat::Tug, 3);
             self.l.todo.extend([Do::Be(Pose { hip: -0.05, ..rig::STAND }, 0.4), Do::Be(rig::BOW, 1.4), Do::Bark(1)]);
             return true;
         }
@@ -1897,7 +1900,7 @@ impl Game {
                 t.hold = Hold::Levi;
             }
             self.tell("He wins!");
-            self.reward(Stat::Tug, 4);
+            self.reward(Stat::Tug, 2);
             self.l.todo.extend([Do::Zoom(3.0), Do::Kill(1.2), Do::BringIt(0.0)]);
             return true;
         }
@@ -2261,9 +2264,9 @@ impl Game {
 
     /// First sight of you today, or after a while.
     pub fn hello(&mut self, day: &str, seed: u64, away_hours: f32) {
-        let fresh = self.s.new_day(day, seed);
+        let fresh = self.s.new_day(day, seed, self.has_photos);
         if fresh {
-            self.s.coins += 20;
+            self.s.coins += save::HELLO;
             self.s.bond = (self.s.bond + 0.01).min(1.0);
             self.dirty = true;
         }
@@ -2281,7 +2284,7 @@ impl Game {
             self.plan(v);
             if fresh {
                 let at = self.l.head();
-                self.w.coins(at, 20);
+                self.w.coins(at, save::HELLO);
             }
         }
         if birthday && fresh {
@@ -2421,7 +2424,7 @@ mod tests {
             t += 1;
         }
         assert!(t < 60, "never brought it back: {:?}", g.l.todo);
-        assert!(g.s.coins >= 52);
+        assert!(g.s.coins > Save::default().coins);
     }
     #[test]
     fn dropping_him_at_the_bottom_parks_him() {

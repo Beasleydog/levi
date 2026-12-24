@@ -60,6 +60,8 @@ pub struct Thing {
     /// bites taken, tears in a plush
     pub wear: f32,
     pub thrown: f32,
+    /// where the throw started, on screen
+    pub from: Vec2,
     pub throw_dir: Vec2,
     pub bounces: u32,
     /// it isn't in the toy box (he found it, or it fell out of something)
@@ -281,7 +283,7 @@ impl World {
     pub fn spawn(&mut self, kind: &'static Item, at: Vec3) -> u32 {
         let id = self.next;
         self.next += 1;
-        let mut t = Thing { id, kind, pos: at, rot: Quat::from_rotation_y(self.rng.range(-0.6, 0.6)), body: None, chain: vec![], hold: Hold::Free, hold_end: 0, bite: ROPE_N / 2, age: 0.0, on: 0.0, phase: self.rng.f() * TAU, wear: 0.0, thrown: 0.0, throw_dir: Vec2::ZERO, bounces: 0, loose: false, heading: 0.0, sprite: None, drawn: None, merged: false, gone: false };
+        let mut t = Thing { id, kind, pos: at, rot: Quat::from_rotation_y(self.rng.range(-0.6, 0.6)), body: None, chain: vec![], hold: Hold::Free, hold_end: 0, bite: ROPE_N / 2, age: 0.0, on: 0.0, phase: self.rng.f() * TAU, wear: 0.0, thrown: 0.0, from: Vec2::ZERO, throw_dir: Vec2::ZERO, bounces: 0, loose: false, heading: 0.0, sprite: None, drawn: None, merged: false, gone: false };
         let col = match kind.shape {
             Shape::Ball(q) => Some(r::ColliderBuilder::ball(q)),
             Shape::Box(x, y, z) => Some(r::ColliderBuilder::round_cuboid((x - 0.006).max(0.003), (y - 0.006).max(0.003), (z - 0.006).max(0.003), 0.006)),
@@ -367,10 +369,19 @@ impl World {
         self.wake();
     }
 
+    /// How far a throw has come, as a share of the screen's width (so his size makes no odds).
+    pub fn flown(&self, t: &Thing) -> f32 {
+        let at = self.to_screen(t.pos);
+        let r = self.screen_at(at).1;
+        at.distance(t.from) / (r.right - r.left).max(1) as f32
+    }
+
     /// Give it a shove.
     pub fn kick(&mut self, id: u32, v: Vec3, spin: Vec3) {
+        let at = self.get(id).map(|t| self.to_screen(t.pos)).unwrap_or_default();
         let Some(t) = self.things.iter_mut().find(|t| t.id == id) else { return };
         t.thrown = 6.0;
+        t.from = at;
         t.throw_dir = Vec2::new(v.x, v.z).normalize_or_zero();
         t.bounces = 0;
         for &h in t.body.iter().chain(&t.chain) {
@@ -557,7 +568,7 @@ impl World {
             } else if p.z < reach && self.things[i].hold == Hold::Free {
                 uphill = true;
                 if p.y < r * 2.0 + 0.1 && v.z < 1.6 {
-                    v.z += 5.0 / 60.0;
+                    v.z += 11.0 / 60.0;
                     b.set_linvel(v3(v), true);
                 }
             }
@@ -567,7 +578,12 @@ impl World {
             let r = Self::radius(self.things[i].kind);
             for &h in &handles {
                 let b = &mut self.phys.bodies[h];
-                let v = g3(b.linvel());
+                let mut v = g3(b.linvel());
+                // the liveliest balls tire a little on every bounce once the throw is over
+                if self.things[i].thrown <= 0.0 && v.y > 0.2 && b.translation().y < r * 1.3 + 0.03 {
+                    v.y *= 0.8;
+                    b.set_linvel(v3(v), true);
+                }
                 if b.translation().y < r * 1.15 + 0.02 && v.y.abs() < 0.7 && v.length() < 0.9 {
                     let k = if v.length() < 0.05 { 0.6 } else { 0.965 };
                     let w = g3(b.angvel()) * k;

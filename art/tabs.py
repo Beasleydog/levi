@@ -6,7 +6,7 @@ u.SetProcessDPIAware()
 for f in (u.GetWindowDC,g.CreateCompatibleDC,g.CreateCompatibleBitmap,g.SelectObject): f.restype=C.c_void_p
 os.environ['LEVI_TRACE']='1'; os.environ['LEVI_DATA']=os.path.abspath('art/out/run'); os.environ['LEVI_PHOTOS']=os.path.abspath('art/out/run/photos')
 ps=[(t,subprocess.Popen([os.path.abspath('target/fast/Levi.exe'),'--house','--tab',t,'--aside'],stderr=open(f'art/out/run/err_{i}.txt','w'))) for i,t in enumerate(sys.argv[1:])]
-time.sleep(7)
+time.sleep(float(os.environ.get('WAIT','7')))
 found={}
 @C.WINFUNCTYPE(C.c_bool,W.HWND,W.LPARAM)
 def cb(h,_):

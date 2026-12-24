@@ -129,6 +129,8 @@ pub struct Save {
     pub goals: Vec<Goal>,
     /// what today's repeat rewards have paid, so grinding one thing tails off
     pub today: BTreeMap<Stat, u32>,
+    /// coins from playing today, goals and milestones aside
+    pub played: u32,
     pub last_seen: u64,
     pub pos: Option<(f32, f32)>,
     pub parked: bool,
@@ -143,10 +145,13 @@ impl Default for Save {
             owned.insert(id.to_string(), n);
         }
         Save {
-            settings: Settings::default(), coins: 50, owned, out: vec![], wearing: [("collar".to_string(), 0)].into(), needs: Needs::default(), bond: 0.05, tricks: BTreeMap::new(), finds: BTreeSet::new(), stats: BTreeMap::new(), paid_milestones: BTreeSet::new(), fond: [("old_soccer_ball".to_string(), 1.0)].into(), day: String::new(), goals: vec![], today: BTreeMap::new(), last_seen: 0, pos: None, parked: false, best_course: None, doing: String::new(),
+            settings: Settings::default(), coins: 25, owned, out: vec![], wearing: [("collar".to_string(), 0)].into(), needs: Needs::default(), bond: 0.05, tricks: BTreeMap::new(), finds: BTreeSet::new(), stats: BTreeMap::new(), paid_milestones: BTreeSet::new(), fond: [("old_soccer_ball".to_string(), 1.0)].into(), day: String::new(), goals: vec![], today: BTreeMap::new(), played: 0, last_seen: 0, pos: None, parked: false, best_course: None, doing: String::new(),
         }
     }
 }
+
+/// For turning up each day.
+pub const HELLO: u32 = 10;
 
 /// What Levi's House (or a second copy of the exe) can ask for.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -240,12 +245,19 @@ impl Save {
         *self.stats.entry(stat).or_insert(0) += 1;
         let times = self.today.entry(stat).or_insert(0);
         *times += 1;
-        // the first dozen a day pay in full, then it tails off but never stops
+        // a good session pays in full; after that it's for the love of it
         let mut pay = match *times {
-            0..=12 => base,
-            13..=30 => base.div_ceil(2),
-            n => (n % 4 == 0) as u32,
+            0..=8 => base,
+            9..=20 => base.div_ceil(3),
+            n => (n <= 60 && n % 8 == 0) as u32,
         };
+        // his pockets are nearly empty by the end of a long day
+        pay = match self.played {
+            0..=69 => pay,
+            70..=109 => pay.min(1),
+            _ => 0,
+        };
+        self.played += pay;
         for g in &mut self.goals {
             if g.stat == stat && !g.paid {
                 g.done += 1;
@@ -256,7 +268,7 @@ impl Save {
             }
         }
         let n = self.stats[&stat];
-        for (at, coins) in [(10, 25), (50, 75), (100, 120), (500, 200)] {
+        for (at, coins) in [(25, 10), (100, 30), (400, 75), (1500, 200)] {
             if n >= at && self.paid_milestones.insert(format!("{stat:?}{at}")) {
                 pay += coins;
             }
@@ -266,23 +278,27 @@ impl Save {
     }
 
     /// A new day: fresh goals and the hello bonus. Returns true if it is one.
-    pub fn new_day(&mut self, day: &str, seed: u64) -> bool {
+    pub fn new_day(&mut self, day: &str, seed: u64, album: bool) -> bool {
         if self.day == day {
             return false;
         }
         self.day = day.into();
         self.today.clear();
+        self.played = 0;
         let mut pool = vec![
-            (Stat::Fetch, 5, 20), (Stat::Catch, 2, 25), (Stat::Pet, 3, 15), (Stat::Eat, 3, 15), (Stat::Trick, 4, 20), (Stat::Photo, 1, 15), (Stat::Dig, 2, 20), (Stat::Seek, 2, 25),
+            (Stat::Fetch, 10, 12), (Stat::Catch, 3, 14), (Stat::Pet, 5, 8), (Stat::Eat, 2, 10), (Stat::Trick, 5, 10), (Stat::Photo, 1, 8), (Stat::Dig, 2, 10), (Stat::Seek, 2, 12),
         ];
         if self.has("rope") > 0 {
-            pool.push((Stat::Tug, 2, 20));
+            pool.push((Stat::Tug, 3, 12));
         }
         if self.has("kiddie_pool") > 0 {
-            pool.push((Stat::Bath, 1, 25));
+            pool.push((Stat::Bath, 1, 12));
         }
         if self.has("agility_jump") > 0 {
-            pool.push((Stat::Course, 2, 25));
+            pool.push((Stat::Course, 3, 14));
+        }
+        if !album {
+            pool.retain(|g| g.0 != Stat::Photo);
         }
         let mut s = seed | 1;
         self.goals = (0..3)
@@ -324,20 +340,20 @@ mod tests {
     fn santa_hat_is_free_only_in_december() {
         let s = Save::default();
         assert_eq!(s.price("santa_hat", 12), Some(0));
-        assert_eq!(s.price("santa_hat", 11), Some(70));
+        assert_eq!(s.price("santa_hat", 11), Some(90));
     }
     #[test]
     fn rewards_tail_off_and_reset_each_day() {
         let mut s = Save::default();
-        s.new_day("a", 1);
+        s.new_day("a", 1, true);
         s.goals.clear();
         let first = s.did(Stat::Fetch, 2);
         for _ in 0..60 {
             s.did(Stat::Fetch, 2);
         }
         let late: u32 = (0..4).map(|_| s.did(Stat::Fetch, 2)).sum();
-        assert_eq!((first, late), (2, 1));
-        assert!(!s.new_day("a", 1) && s.new_day("b", 2));
+        assert_eq!((first, late), (2, 0));
+        assert!(!s.new_day("a", 1, true) && s.new_day("b", 2, true));
         assert_eq!(s.goals.len(), 3);
         s.goals.clear();
         assert_eq!(s.did(Stat::Fetch, 2), 2);
@@ -346,15 +362,52 @@ mod tests {
     fn goals_and_milestones_pay_once() {
         let mut s = Save { goals: vec![Goal { stat: Stat::Pet, need: 2, done: 0, coins: 15, paid: false }], ..Default::default() };
         assert_eq!([s.did(Stat::Pet, 3), s.did(Stat::Pet, 3), s.did(Stat::Pet, 3)], [3, 18, 3]);
-        for _ in 0..6 {
+        for _ in 0..21 {
             s.did(Stat::Pet, 3);
         }
-        assert_eq!(s.did(Stat::Pet, 3), 28);
+        assert_eq!(s.did(Stat::Pet, 3), 10);
+    }
+    /// Plays out days of three sorts of owner and checks how long things take to afford.
+    /// (count of each thing done a day, food bought a day)
+    #[test]
+    fn the_shop_takes_a_while_but_not_forever() {
+        use Stat::*;
+        let sorts: [(&str, &[(Stat, u32, u32)], u32); 3] = [
+            ("casual", &[(Fetch, 6, 2), (Pet, 4, 1), (Dig, 1, 3), (Eat, 2, 1)], 10),
+            ("regular", &[(Fetch, 15, 2), (Catch, 4, 2), (Pet, 8, 1), (Dig, 2, 3), (Eat, 3, 1), (Trick, 6, 1), (Tug, 3, 2), (Photo, 1, 3)], 16),
+            ("glued to it", &[(Fetch, 200, 3), (Catch, 60, 2), (Pet, 200, 1), (Dig, 6, 5), (Eat, 6, 1), (Trick, 100, 1), (Tug, 60, 3), (Photo, 4, 3), (Seek, 30, 4), (Course, 40, 4)], 30),
+        ];
+        let toys: Vec<u32> = catalog::ITEMS.iter().filter(|i| !matches!(i.cat, Cat::Find | Cat::Food)).map(|i| i.price).collect();
+        let (all, top) = (toys.iter().sum::<u32>(), *toys.iter().max().unwrap());
+        let mut a_day = vec![];
+        for (name, does, food) in sorts {
+            let mut s = Save::default();
+            let mut net = vec![];
+            for d in 0..60u64 {
+                s.new_day(&d.to_string(), d * 77 + 5, true);
+                s.coins += HELLO;
+                for &(st, n, pay) in does {
+                    for _ in 0..n {
+                        s.did(st, pay);
+                    }
+                }
+                s.coins = s.coins.saturating_sub(food);
+                net.push(s.coins);
+            }
+            let per = (net[59] - net[0]) as f32 / 59.0;
+            #[rustfmt::skip]
+            println!("{name}: day one {}, a week {}, then {per:.0} a day; top thing in {:.0} days, all {all} in {:.0}", net[0], net[6], top as f32 / per, all as f32 / per);
+            a_day.push(per);
+        }
+        // something new on the first day, the best thing in weeks, and grinding hardly helps
+        assert!(top as f32 / a_day[1] > 14.0 && (top as f32) / a_day[1] < 35.0);
+        assert!(all as f32 / a_day[1] > 90.0 && (all as f32) / a_day[1] < 200.0);
+        assert!(a_day[0] > 15.0 && a_day[2] < a_day[1] * 2.6);
     }
     #[test]
     fn saves_survive_a_round_trip_and_old_files_still_load() {
         let mut s = Save::default();
-        s.new_day("x", 9);
+        s.new_day("x", 9, true);
         s.did(Stat::Dig, 5);
         assert_eq!(serde_json::from_slice::<Save>(&serde_json::to_vec(&s).unwrap()).unwrap(), s);
         let old: Save = serde_json::from_str(r#"{"coins": 7, "settings": {"size": 200}}"#).unwrap();
