@@ -1,0 +1,255 @@
+//! Everything in the shop, the toy box and the list of odd things he finds.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cat {
+    Toy,
+    Food,
+    Home,
+    Wear,
+    Find,
+}
+
+/// How it moves. Sizes in world units (Levi stands 1.0 tall).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Shape {
+    Ball(f32),
+    /// half sizes
+    Box(f32, f32, f32),
+    /// lying along x: half length, radius
+    Cap(f32, f32),
+    /// flat and round: radius, half height
+    Disc(f32, f32),
+    /// stands where it's put
+    Fixed(f32),
+}
+
+/// What makes it different from a lump of plastic.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Does {
+    Nothing,
+    Squeak,
+    Honk,
+    Glow,
+    Glide,
+    Return,
+    Burst,
+    Launch,
+    Rope,
+    Treats,
+    Drag,
+    Laser,
+    Wand,
+    Bubbles,
+    WindUp,
+    Drive,
+    Flutter,
+    Leaves,
+    Bed,
+    Den,
+    Pool,
+    Tunnel,
+    Jump,
+    Hydrant,
+    Sprinkler,
+    Boxy,
+    Bowl,
+    Melt,
+    Sticky,
+    Refuse,
+    Party,
+}
+
+pub struct Item {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub cat: Cat,
+    pub price: u32,
+    pub blurb: &'static str,
+    pub mesh: &'static str,
+    pub scale: f32,
+    pub shape: Shape,
+    /// weight, bounce, air drag
+    pub mass: f32,
+    pub bounce: f32,
+    pub drag: f32,
+    pub does: Does,
+    /// how filling food is, how much fun a toy is, 0..1
+    pub joy: f32,
+}
+
+use Cat::*;
+use Shape::*;
+
+const fn it(id: &'static str, name: &'static str, cat: Cat, price: u32, blurb: &'static str, mesh: &'static str, shape: Shape, phys: (f32, f32, f32), does: Does, joy: f32) -> Item {
+    Item { id, name, cat, price, blurb, mesh, scale: 1.0, shape, mass: phys.0, bounce: phys.1, drag: phys.2, does, joy }
+}
+const fn wear(id: &'static str, name: &'static str, price: u32, blurb: &'static str, mesh: &'static str) -> Item {
+    it(id, name, Wear, price, blurb, mesh, Fixed(0.3), (1.0, 0.0, 0.0), Does::Nothing, 0.2)
+}
+const fn find(id: &'static str, name: &'static str, blurb: &'static str, shape: Shape) -> Item {
+    it(id, name, Find, 0, blurb, id, shape, (0.6, 0.25, 0.3), Does::Nothing, 0.3)
+}
+
+pub static ITEMS: &[Item] = &[
+    // ---- fetch
+    it("old_soccer_ball", "The Old Soccer Ball", Toy, 0, "Flat, chewed open, falling apart. Perfect. Nothing you buy will ever beat it.", "old_soccer_ball", Ball(0.10), (0.7, 0.32, 0.5), Does::Nothing, 1.0),
+    it("tennis_ball", "Tennis Ball", Toy, 0, "The classic. Bounces, rolls, gets slobbery.", "tennis_ball", Ball(0.075), (0.5, 0.72, 0.25), Does::Nothing, 0.7),
+    it("squeaky_ball", "Squeaky Ball", Toy, 45, "Squeaks on every bounce. You were warned.", "squeaky_ball", Ball(0.08), (0.5, 0.62, 0.3), Does::Squeak, 0.85),
+    it("super_ball", "Super Ball", Toy, 60, "Bounces off everything, more or less forever.", "super_ball", Ball(0.055), (0.4, 0.93, 0.08), Does::Nothing, 0.8),
+    it("glow_ball", "Glow Ball", Toy, 90, "For late nights. Glows softly wherever it lands.", "glow_ball", Ball(0.07), (0.5, 0.7, 0.25), Does::Glow, 0.75),
+    Item { scale: 2.6, ..it("giant_tennis_ball", "Giant Tennis Ball", Toy, 120, "Bigger than his head. He will not be told he can't carry it.", "tennis_ball", Ball(0.195), (1.6, 0.66, 0.4), Does::Nothing, 0.95) },
+    it("football", "Football", Toy, 70, "Never bounces the way anybody expects.", "football", Cap(0.075, 0.068), (0.7, 0.55, 0.25), Does::Nothing, 0.8),
+    it("stick", "Stick", Toy, 10, "A good one. He checked.", "stick", Cap(0.18, 0.022), (0.4, 0.3, 0.4), Does::Nothing, 0.8),
+    it("giant_stick", "Giant Stick", Toy, 85, "Longer than he is. Doorways are a rumour to him.", "giant_stick", Cap(0.62, 0.035), (1.2, 0.2, 0.5), Does::Nothing, 0.95),
+    it("frisbee", "Frisbee", Toy, 80, "Flick it and it glides. He leaps for it.", "frisbee", Disc(0.12, 0.016), (0.4, 0.35, 0.15), Does::Glide, 0.9),
+    it("boomerang", "Boomerang", Toy, 110, "Comes back. He finds this deeply suspicious.", "boomerang", Box(0.17, 0.014, 0.06), (0.4, 0.3, 0.1), Does::Return, 0.8),
+    it("snowball", "Snowball", Toy, 15, "Bursts when it lands. Then where did it go?", "snowball", Ball(0.075), (0.4, 0.05, 0.3), Does::Burst, 0.75),
+    it("ball_launcher", "Ball Launcher", Toy, 420, "Click it to fire a tennis ball. Give him time and he'll load it himself.", "ball_launcher", Fixed(0.20), (1.0, 0.0, 0.0), Does::Launch, 0.95),
+    // ---- chew and tug
+    it("rope", "Tug Rope", Toy, 55, "Real floppy rope. Grab an end and pull: he'll take the other one.", "rope_seg", Cap(0.30, 0.03), (0.8, 0.1, 0.6), Does::Rope, 1.0),
+    it("rubber_bone", "Rubber Bone", Toy, 40, "Squeaks. Tastes of nothing, apparently wonderful.", "rubber_bone", Cap(0.10, 0.03), (0.5, 0.5, 0.4), Does::Squeak, 0.75),
+    it("antler", "Antler", Toy, 75, "Keeps him busy for ages.", "antler", Box(0.13, 0.05, 0.03), (0.7, 0.2, 0.5), Does::Nothing, 0.7),
+    it("tyre", "Tyre", Toy, 95, "Rolls off on its own if you throw it right.", "tyre", Disc(0.135, 0.045), (1.1, 0.5, 0.2), Does::Nothing, 0.75),
+    it("treat_toy", "Treat Toy", Toy, 130, "Knock it about and biscuits fall out.", "treat_toy", Box(0.06, 0.085, 0.06), (0.8, 0.55, 0.3), Does::Treats, 0.9),
+    it("slipper", "Your Slipper", Toy, 50, "He was going to take it anyway.", "slipper", Box(0.05, 0.05, 0.13), (0.5, 0.15, 0.6), Does::Nothing, 0.9),
+    // ---- plush
+    it("plush_duck", "Duck", Toy, 65, "Squeaks. Gets shaken. Forgives him.", "plush_duck", Ball(0.09), (0.35, 0.3, 0.8), Does::Squeak, 0.85),
+    it("plush_squirrel", "Squirrel", Toy, 75, "At last, one that holds still.", "plush_squirrel", Ball(0.09), (0.35, 0.3, 0.8), Does::Squeak, 0.9),
+    it("plush_hedgehog", "Hedgehog", Toy, 70, "All bristle, no bite.", "plush_hedgehog", Ball(0.075), (0.35, 0.3, 0.8), Does::Squeak, 0.8),
+    it("plush_dino", "Dinosaur", Toy, 90, "Extinct twice by Thursday.", "plush_dino", Ball(0.09), (0.35, 0.3, 0.8), Does::Squeak, 0.85),
+    it("plush_goose", "Mini Goose", Toy, 140, "Honks. A rival from another desktop.", "plush_goose", Ball(0.09), (0.35, 0.3, 0.8), Does::Honk, 0.95),
+    it("plush_mailman", "Tiny Mailman", Toy, 150, "They meet at last.", "plush_mailman", Ball(0.10), (0.35, 0.3, 0.8), Does::Squeak, 1.0),
+    // ---- chase
+    it("laser_pointer", "Laser Pointer", Toy, 100, "Hold it down and the red dot follows your cursor. So does he.", "laser_pointer", Box(0.08, 0.016, 0.016), (0.4, 0.2, 0.5), Does::Laser, 0.9),
+    it("feather_wand", "Feather Wand", Toy, 85, "Hold it to dangle the feathers over his nose.", "wand_handle", Cap(0.2, 0.014), (0.4, 0.2, 0.5), Does::Wand, 0.85),
+    it("bubbles", "Bubbles", Toy, 70, "Pick it up and wave. He pops every one.", "bubble_bottle", Box(0.04, 0.07, 0.04), (0.5, 0.2, 0.5), Does::Bubbles, 0.85),
+    it("windup_mouse", "Wind-up Mouse", Toy, 95, "Click to wind it and stand back.", "windup_mouse", Box(0.04, 0.04, 0.07), (0.4, 0.2, 0.5), Does::WindUp, 0.85),
+    it("rc_car", "Remote-control Car", Toy, 350, "Click to take the wheel: it drives after your cursor. Click again to park.", "rc_car", Box(0.08, 0.055, 0.14), (1.2, 0.2, 0.3), Does::Drive, 1.0),
+    it("butterfly", "Butterfly", Toy, 160, "Flits about on its own. He never quite catches it.", "butterfly_body", Fixed(0.09), (0.1, 0.0, 0.0), Does::Flutter, 0.8),
+    it("leaf_pile", "Leaf Pile", Toy, 120, "For jumping into. That's the whole toy.", "leaf_pile", Fixed(0.34), (1.0, 0.0, 0.0), Does::Leaves, 0.95),
+    // ---- food
+    it("kibble", "Bowl of Kibble", Food, 8, "Dinner. Fills him right up.", "bowl", Fixed(0.17), (1.0, 0.0, 0.0), Does::Bowl, 0.6),
+    it("biscuit", "Biscuit", Food, 5, "Good for training. Good for anything.", "biscuit", Box(0.07, 0.016, 0.03), (0.2, 0.3, 0.4), Does::Nothing, 0.12),
+    it("cheese", "Monterey Jack", Food, 12, "He can hear the wrapper from three rooms away.", "cheese", Box(0.07, 0.04, 0.035), (0.3, 0.2, 0.4), Does::Nothing, 0.22),
+    it("bacon", "Bacon", Food, 14, "Gone before it lands.", "bacon", Box(0.09, 0.012, 0.03), (0.2, 0.1, 0.5), Does::Nothing, 0.2),
+    it("chicken", "Chicken", Food, 18, "The good stuff.", "chicken", Cap(0.05, 0.045), (0.4, 0.2, 0.4), Does::Nothing, 0.35),
+    it("carrot", "Carrot", Food, 6, "Crunchy, orange, surprisingly acceptable.", "carrot", Cap(0.07, 0.025), (0.3, 0.25, 0.4), Does::Nothing, 0.12),
+    it("apple_slice", "Apple Slice", Food, 6, "A light refreshment.", "apple_slice", Box(0.07, 0.03, 0.016), (0.2, 0.2, 0.4), Does::Nothing, 0.1),
+    it("peanut_butter", "Peanut Butter", Food, 16, "Will be licking the roof of his mouth for a while.", "peanut_butter", Box(0.05, 0.06, 0.05), (0.5, 0.1, 0.5), Does::Sticky, 0.25),
+    it("ice_cube", "Ice Cube", Food, 5, "Skids everywhere. Half snack, half opponent.", "ice_cube", Box(0.042, 0.04, 0.042), (0.3, 0.35, 0.02), Does::Melt, 0.06),
+    it("pup_cup", "Pup Cup", Food, 20, "Whipped cream, straight to the nose.", "pup_cup", Box(0.045, 0.07, 0.045), (0.3, 0.1, 0.5), Does::Nothing, 0.25),
+    it("steak", "Steak", Food, 40, "For very good boys on very good days.", "steak", Box(0.09, 0.02, 0.06), (0.5, 0.1, 0.5), Does::Nothing, 0.55),
+    it("birthday_cake", "Birthday Cake", Food, 75, "Dog-safe. Candles for show. Confetti for everyone.", "birthday_cake", Box(0.12, 0.075, 0.12), (0.9, 0.0, 0.6), Does::Party, 0.7),
+    it("broccoli", "Broccoli", Food, 4, "He'll sniff it. He may have notes.", "broccoli", Box(0.06, 0.07, 0.06), (0.2, 0.2, 0.5), Does::Refuse, 0.08),
+    // ---- furniture
+    it("bed", "Comfy Bed", Home, 120, "Round, soft, and his. Naps here recharge him faster.", "bed", Fixed(0.50), (1.0, 0.0, 0.0), Does::Bed, 0.6),
+    it("fancy_bed", "Royal Bed", Home, 600, "Velvet and gold. He has always known.", "fancy_bed", Fixed(0.52), (1.0, 0.0, 0.0), Does::Bed, 0.9),
+    it("crate_den", "Levi's Den", Home, 700, "His own little house, with his name on it. Where he goes when it thunders.", "crate_den", Fixed(0.52), (1.0, 0.0, 0.0), Does::Den, 0.9),
+    it("kiddie_pool", "Kiddie Pool", Home, 280, "Splashing, and baths without the arguing.", "kiddie_pool", Fixed(0.54), (1.0, 0.0, 0.0), Does::Pool, 0.95),
+    it("tunnel", "Tunnel", Home, 260, "In one end, out the other, repeat.", "tunnel", Fixed(0.65), (1.0, 0.0, 0.0), Does::Tunnel, 0.8),
+    it("agility_jump", "Agility Jump", Home, 220, "He clears it. Mostly.", "agility_jump", Fixed(0.50), (1.0, 0.0, 0.0), Does::Jump, 0.85),
+    it("fire_hydrant", "Fire Hydrant", Home, 180, "Must be inspected daily.", "fire_hydrant", Fixed(0.16), (1.0, 0.0, 0.0), Does::Hydrant, 0.6),
+    it("sprinkler", "Sprinkler", Home, 240, "Click to turn it on. He'll take it from there.", "sprinkler", Fixed(0.14), (1.0, 0.0, 0.0), Does::Sprinkler, 0.9),
+    it("cardboard_box", "Cardboard Box", Home, 25, "What everything else came in. Better than what was inside.", "cardboard_box", Fixed(0.34), (1.0, 0.0, 0.0), Does::Boxy, 0.7),
+    // ---- outfits
+    wear("collar", "Collar", 0, "Tan webbing and his blue tag. In any colour you like.", "collar_tint"),
+    wear("bandana", "Bandana", 40, "Spotted. Dashing.", "bandana"),
+    wear("bow_tie", "Bow Tie", 60, "For formal naps.", "bow_tie"),
+    wear("sweater", "Knitted Sweater", 110, "Warm, stripy, tolerated.", "sweater"),
+    wear("raincoat", "Raincoat", 130, "For the sprinkler, mainly.", "raincoat"),
+    wear("sunglasses", "Sunglasses", 90, "Suddenly he's in a band.", "sunglasses"),
+    wear("party_hat", "Party Hat", 50, "Every day is somebody's birthday.", "party_hat"),
+    wear("santa_hat", "Santa Hat", 70, "Free every December.", "santa_hat"),
+    wear("antlers", "Antlers", 70, "He's seen the reindeer on your other app. He's not impressed.", "antlers"),
+    wear("cape", "Cape", 160, "Faster. He's sure of it.", "cape"),
+    wear("backpack", "Backpack", 150, "Finds more coins when he digs.", "backpack"),
+    // ---- odd things he finds
+    find("find_sock", "An Odd Sock", "Left foot. The right one is still at large.", Box(0.05, 0.05, 0.05)),
+    find("find_remote", "TV Remote", "So that's where it went.", Box(0.025, 0.012, 0.095)),
+    find("find_pinecone", "Pinecone", "Prickly. Presented with great pride.", Ball(0.045)),
+    find("find_key", "Mystery Key", "Opens something. Somewhere.", Box(0.06, 0.006, 0.02)),
+    find("find_glasses", "Reading Glasses", "Somebody is squinting.", Box(0.06, 0.02, 0.04)),
+    find("find_acorn", "Acorn", "Stolen from a squirrel, fair and square.", Ball(0.032)),
+    find("find_spoon", "Wooden Spoon", "Tastes of gravy.", Cap(0.08, 0.014)),
+    find("find_hat", "Straw Hat", "It suits him better.", Disc(0.12, 0.035)),
+    find("find_coin", "Old Coin", "Not legal tender. He checked at the shop.", Disc(0.045, 0.008)),
+    find("find_feather", "Blue Feather", "The bird is fine.", Box(0.022, 0.10, 0.006)),
+    find("find_shell", "Seashell", "Nowhere near the sea.", Ball(0.045)),
+    find("find_mug", "Somebody's Mug", "Still a bit warm.", Box(0.045, 0.05, 0.045)),
+    find("find_rubber_duck", "Rubber Duck", "Good at listening to code problems.", Ball(0.055)),
+    find("find_letter", "Sealed Letter", "Addressed to 'The Human'.", Box(0.075, 0.05, 0.006)),
+    find("find_mitten", "One Mitten", "He's collecting the set.", Box(0.045, 0.07, 0.02)),
+    find("find_chess_knight", "Chess Knight", "Ate the bishop.", Box(0.03, 0.06, 0.03)),
+    find("find_christmas_light", "Christmas Light", "Borrowed from your other app.", Cap(0.03, 0.026)),
+    find("find_cone", "The Cone", "We don't talk about the cone.", Box(0.06, 0.055, 0.06)),
+    find("find_record", "Tiny Record", "Barks, volume two.", Disc(0.05, 0.008)),
+    find("find_boot", "Left Boot", "Heavy. Worth it.", Box(0.04, 0.09, 0.06)),
+    find("find_trophy", "Trophy", "Best Boy, runner-up. There was a recount.", Box(0.045, 0.075, 0.03)),
+    find("find_yarn", "Ball of Yarn", "He has met a cat and will not discuss it.", Ball(0.053)),
+    find("find_moon_rock", "Glowing Rock", "It hums a little.", Ball(0.055)),
+    find("find_newspaper", "Tomorrow's Paper", "Front page: LOCAL DOG IS GOOD.", Cap(0.08, 0.033)),
+    find("find_photo_cat", "Photo of a Cat", "He'd rather you didn't ask.", Box(0.055, 0.065, 0.005)),
+];
+
+pub fn get(id: &str) -> Option<&'static Item> {
+    ITEMS.iter().find(|i| i.id == id)
+}
+pub fn of(cat: Cat) -> impl Iterator<Item = &'static Item> {
+    ITEMS.iter().filter(move |i| i.cat == cat)
+}
+
+/// Where an outfit goes; one thing per place.
+pub fn slot(id: &str) -> &'static str {
+    match id {
+        "collar" => "collar",
+        "bandana" | "bow_tie" => "neck",
+        "sweater" | "raincoat" | "cape" | "backpack" => "body",
+        "sunglasses" => "eyes",
+        _ => "head",
+    }
+}
+
+pub const COLOURS: &[(&str, [f32; 3])] = &[
+    ("Tan", [0.73, 0.58, 0.39]),
+    ("Red", [0.84, 0.22, 0.20]),
+    ("Orange", [0.95, 0.52, 0.16]),
+    ("Yellow", [0.97, 0.80, 0.25]),
+    ("Green", [0.24, 0.62, 0.36]),
+    ("Teal", [0.10, 0.62, 0.64]),
+    ("Blue", [0.22, 0.45, 0.85]),
+    ("Purple", [0.50, 0.34, 0.80]),
+    ("Pink", [0.95, 0.50, 0.68]),
+    ("White", [0.95, 0.94, 0.92]),
+];
+
+pub struct Trick {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub blurb: &'static str,
+}
+pub static TRICKS: &[Trick] = &[
+    Trick { id: "paw", name: "Give paw", blurb: "Sits and offers a paw" },
+    Trick { id: "spin", name: "Spin", blurb: "One quick twirl" },
+    Trick { id: "speak", name: "Speak", blurb: "One polite bark" },
+    Trick { id: "beg", name: "Beg", blurb: "Up on his back legs" },
+    Trick { id: "roll", name: "Roll over", blurb: "All the way round" },
+    Trick { id: "bow", name: "Take a bow", blurb: "Front down, tail up" },
+    Trick { id: "dead", name: "Play dead", blurb: "A moving performance" },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_item_has_a_model_and_a_unique_id() {
+        let lib = crate::render::Library::new();
+        let mut ids = std::collections::HashSet::new();
+        for i in ITEMS {
+            assert!(lib.has(i.mesh), "{} has no mesh {}", i.id, i.mesh);
+            assert!(ids.insert(i.id), "{} twice", i.id);
+            assert!(!i.blurb.is_empty() && i.scale > 0.0);
+        }
+        assert_eq!(of(Find).count(), 25);
+        assert_eq!(of(Wear).count(), 11);
+    }
+}

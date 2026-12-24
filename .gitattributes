@@ -1,0 +1,3 @@
+* text=auto
+*.pack binary
+*.sh text eol=lf

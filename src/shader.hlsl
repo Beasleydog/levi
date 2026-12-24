@@ -1,0 +1,102 @@
+// Everything 3D: skinned Levi with shell fur, toys, and the flat quads (shadows, photos, sparkles).
+cbuffer Frame : register(b0) { float4x4 vp; float4 view; float4 info; }; // info.x = pixels per unit
+cbuffer Obj : register(b1) { float4x4 model; float4 tint; float4 opt; };   // opt: skinned, shells, alpha, wet
+cbuffer Bones : register(b2) { float4 bones[120]; };
+Texture2D tex : register(t0); SamplerState smp : register(s0);
+
+struct VI { float3 p : POSITION; float4 n : NORMAL; float4 c : COLOR; float4 m : MATERIAL; uint4 b : BONES; float4 w : WEIGHTS; };
+struct VO { float4 pos : SV_Position; float3 n : NORMAL; float4 c : COLOR; float4 m : MATERIAL; float3 rest : REST; float h : SHELL; };
+
+VO vs(VI i, uint shell : SV_InstanceID) {
+    VO o; float3 n = i.n.xyz; float3 p = i.p;
+    float h = opt.y > 0 ? shell / opt.y : 0;
+    float3 rn = normalize(n);
+    p += rn * h * i.m.x * .034;
+    if (opt.x > 0) {
+        float3 q = 0, qn = 0;
+        [unroll] for (int k = 0; k < 4; k++) {
+            uint b = i.b[k] * 3; float w = i.w[k];
+            float4 v = float4(p, 1);
+            q += w * float3(dot(bones[b], v), dot(bones[b + 1], v), dot(bones[b + 2], v));
+            qn += w * float3(dot(bones[b].xyz, n), dot(bones[b + 1].xyz, n), dot(bones[b + 2].xyz, n));
+        }
+        p = q; n = qn;
+        p.y -= h * i.m.x * .008;     // hair hangs a little
+    }
+    float4 wp = mul(model, float4(p, 1));
+    o.pos = mul(vp, wp);
+    o.n = mul((float3x3)model, n);
+    o.c = i.c; o.m = i.m; o.rest = i.p; o.h = h;
+    return o;
+}
+
+float3 hash3(float3 p) {
+    p = frac(p * float3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33);
+    return frac((p.xxy + p.yxx) * p.zyx);
+}
+float3 lin(float3 c) { return c * c; }
+
+float4 ps(VO i) : SV_Target {
+    float3 n = normalize(i.n), v = view.xyz;
+    if (dot(n, v) < 0) n = -n;
+    float3 col = lin(i.c.rgb);
+    col *= lerp(float3(1, 1, 1), lin(tint.rgb), i.m.w);
+    float strand = 1;
+    if (i.h > 0) {
+        if (i.m.x < .05) discard;
+        // hair by hair: a jittered dot in each little cell, winding round as it climbs
+        float3 q = i.rest * 105;
+        float a = i.h * 4.5 + dot(floor(q * .25), float3(1.7, 2.3, 3.1));
+        q += float3(cos(a), sin(a * .8), sin(a)) * i.h * .75;
+        float3 c = floor(q), f = q - c, r = hash3(c + 91.0);
+        float d = length(f - (.3 + .4 * r));
+        float reach = .35 + .65 * r.x;
+        if (i.h > reach || d > .60 * (1 - i.h / reach * .75)) discard;
+        strand = .55 + .75 * i.h + .35 * (r.y - .5);
+    } else if (i.m.x > .5 && opt.y > 0) strand = .55;      // dark roots between the hairs
+    col *= strand;
+    float gloss = max(i.m.y, opt.w * .75);
+    float3 L = normalize(float3(-.45, .85, .55)), F = normalize(float3(.8, .25, .5));
+    float nl = saturate(dot(n, L) * .6 + .4);
+    float3 amb = lerp(float3(.30, .29, .30), float3(.62, .66, .74), n.y * .5 + .5);
+    float3 lit = col * (amb * .85 + nl * nl * float3(1.30, 1.22, 1.10) + saturate(dot(n, F)) * float3(.16, .19, .26));
+    float3 H = normalize(L + v); float nh = saturate(dot(n, H));
+    float fres = pow(1 - saturate(dot(n, v)), 3);
+    float pw = lerp(8, 160, gloss * gloss);
+    lit += pow(nh, pw) * gloss * lerp(.10, 1.1, gloss * gloss) * float3(1, .98, .94);
+    float dark = 1 - saturate(dot(col, float3(.4, .5, .1)) * 5);
+    lit += fres * float3(.50, .60, .80) * (.10 + .30 * dark + .35 * gloss * gloss) * (.45 + .55 * saturate(n.y + .4)); // rim, so black fur reads on black
+    lit += col * i.m.z * 1.6;
+    lit = sqrt(saturate(lit));
+    float al = opt.z;
+    return float4(lit * al, al);
+}
+
+struct QI { float2 p : POSITION; float2 uv : TEXCOORD; float4 c : COLOR; float2 k : KIND; };
+struct QO { float4 pos : SV_Position; float2 uv : TEXCOORD; float4 c : COLOR; nointerpolation float2 k : KIND; };
+QO qvs(QI i) { QO o; o.pos = float4(i.p.x * info.z - 1, 1 - i.p.y * info.w, .5, 1); o.uv = i.uv; o.c = i.c; o.k = i.k; return o; }
+float edge(float d) { return saturate(.5 - d / max(fwidth(d), 1e-5)); }
+float seg(float2 p, float2 a, float2 b) { float2 q = p - a, e = b - a; return length(q - e * saturate(dot(q, e) / dot(e, e))); }
+
+float4 qps(QO i) : SV_Target {
+    float2 u = i.uv * 2 - 1; int k = (int)i.k.x; float a = 0; float3 c = i.c.rgb;
+    if (k == 0) { float r = saturate(1 - dot(u, u)); a = r * r * (3 - 2 * r); }                                  // soft shadow
+    else if (k == 1) { float4 t = tex.Sample(smp, i.uv); return float4(t.rgb * t.a, t.a) * i.c.a; }              // picture
+    else if (k == 2) { float2 p = float2(abs(u.x), -u.y) * 1.15; p.y += .55;                                     // heart
+        float d = (p.x + p.y > 1) ? length(p - float2(.25, .75)) - .3536 : min(length(p - float2(0, 1)), length(p - .5 * max(p.x + p.y, 0))) * sign(p.x - p.y);
+        a = edge(d); c += .25 * saturate(-u.y - u.x * .5) ; }
+    else if (k == 3) { float2 p = abs(u); a = edge(pow(p.x, .55) + pow(p.y, .55) - .95); }                      // sparkle
+    else if (k == 4) { float r = length(u); a = edge(r - .95) * (.12 + .65 * smoothstep(.72, .95, r)) + edge(length(u - float2(-.38, -.42)) - .15) * .8; } // bubble
+    else if (k == 5) { a = edge(length(u) - .92); }                                                              // dot
+    else if (k == 6) { a = edge(max(abs(u.x), abs(u.y)) - 1); }                                                  // plain box
+    else if (k == 7) { float r = length(u); a = saturate(1 - r); a = a * a * (1 + 2 * a); }                      // glow, puff
+    else if (k == 8) { float t = min(seg(u, float2(-.6, -.6), float2(.6, -.6)), min(seg(u, float2(.6, -.6), float2(-.6, .6)), seg(u, float2(-.6, .6), float2(.6, .6)))); a = edge(t - .2); } // z
+    else if (k == 9) { float t = min(seg(u, float2(-.4, -.4), float2(.4, .4)), seg(u, float2(.4, -.4), float2(-.4, .4))); float b = edge(length(u) - .95); a = b; c = lerp(c, float3(1, 1, 1), edge(t - .11)); } // close
+    else if (k == 10) { float b = edge(length(u) - .95); float t = min(length(u - float2(0, -.28)) - .24, seg(u, float2(0, -.1), float2(0, .55)) - .07); a = b; c = lerp(c, float3(1, 1, 1), edge(t)); } // pin
+    else if (k == 11) { float r = length(u); a = edge(r - .95); c = lerp(c, c * .72, edge(abs(r - .72) - .06)); c = lerp(c, c * .72, edge(min(seg(u, float2(0, -.35), float2(0, .35)), 9) - .11)); c += .25 * edge(length(u - float2(-.35, -.4)) - .16); } // coin
+    else if (k == 12) { a = tex.Sample(smp, i.uv).r; }                                                           // letters
+    else if (k == 13) { float2 q = abs(u) * float2(i.k.y, 1) - float2(i.k.y, 1) + .16; float d = length(max(q, 0)) + min(max(q.x, q.y), 0) - .16; a = edge(d); } // rounded card
+    else if (k == 14) { float2 p = float2(u.x * (1.0 + .55 * u.y), u.y); a = edge(length(p) - .8); c += .3 * saturate(-u.x - .1); } // drop
+    a *= i.c.a;
+    return float4(saturate(c) * a, a);
+}

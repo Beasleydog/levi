@@ -1,0 +1,15 @@
+/target
+/dist
+/art/out
+/art/ref
+/art/astra
+/art/astra_toys
+/album/*
+!/album/README.txt
+/art/astra_motion
+/art/moves
+/art/astra_sound
+/art/motion_base
+/art/mine
+__pycache__/
+.cargo-home/

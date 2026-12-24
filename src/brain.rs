@@ -1,0 +1,2510 @@
+//! What goes on in his head. A queue of small things to do (walk there, pick that up, sit a
+//! while), refilled by `think` whenever it runs dry. Anything you do can interrupt it.
+
+use crate::body::{self, wrap, Body, RUN, TROT, WALK};
+use crate::catalog::{self, Cat, Does};
+use crate::render::{cam, Q};
+use crate::rig::{self, b, Pose};
+use crate::save::{Cmd, Goal, Save, Stat};
+use crate::sound::Snd;
+use crate::world::{Hold, Noise, Photo, World, ROPE_N, TALL};
+use glam::{Quat, Vec2, Vec3};
+use std::collections::VecDeque;
+use std::f32::consts::{PI, TAU};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    /// hold a pose this long
+    Be(Pose, f32),
+    Go(Vec2, f32, f32),
+    GoThing(u32, f32, f32),
+    Face(Vec2),
+    Take(u32),
+    Drop,
+    Eat(u32, f32),
+    /// after the cursor (or whatever's in your hand)
+    Chase(f32),
+    Pounce(Vec2, f32),
+    Fetch(u32, f32),
+    BringIt(f32),
+    Tug(u32, f32),
+    Zoom(f32),
+    Dig(f32),
+    Nap(f32),
+    /// leap to a spot this high, over this many seconds
+    Leap(Vec2, f32, f32),
+    Spin(f32),
+    Roll(f32),
+    Scratch(f32),
+    Shake(f32),
+    Kill(f32),
+    Bark(u32),
+    Hearts(usize),
+    Did(Stat, u32),
+    Splash,
+    Leaves(u32),
+    /// off the side of the screen, to fetch something
+    Leave(f32, bool),
+    Haul(f32, f32),
+    Bring(&'static str, f32),
+    Hide(f32),
+    Bath(u32, f32),
+    CourseEnd(f32),
+    Launch(u32),
+    Stay,
+    Learn(&'static str),
+    Knock(u32),
+    Wait(f32),
+    Steal(Vec2, f32),
+    /// eyes on whatever you're holding, for as long as you hold it
+    Tempt(u32),
+}
+
+/// Sitting on top of a window.
+#[derive(Clone, Copy, Debug)]
+pub struct Perch {
+    pub hwnd: isize,
+    pub dx: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Hiding {
+    pub hwnd: isize,
+    /// +1 peeking out to the right, -1 to the left
+    pub side: f32,
+    pub edge: f32,
+    pub found: bool,
+}
+
+pub struct Levi {
+    pub body: Body,
+    pub todo: VecDeque<Do>,
+    /// seconds spent on the current thing
+    t: f32,
+    pub held: bool,
+    pub parked: bool,
+    pub perch: Option<Perch>,
+    pub hiding: Option<Hiding>,
+    pub mouth: Option<u32>,
+    pub pet: f32,
+    rub: f32,
+    rub_dir: f32,
+    pet_time: f32,
+    pub asleep: bool,
+    pub wet: f32,
+    ignore: f32,
+    tug: f32,
+    look: Option<(Vec2, f32)>,
+    idle: f32,
+    last_idea: &'static str,
+    course: Option<f32>,
+    zed: f32,
+    scratch: f32,
+    from: Vec2,
+    pub hidden: bool,
+    zoom_at: Vec2,
+    scrub: f32,
+    fall_from: f32,
+}
+
+pub struct Game {
+    pub w: World,
+    pub l: Levi,
+    pub s: Save,
+    pub snd: Vec<Snd>,
+    /// minutes since midnight, and the month
+    pub clock: (f32, u32, u32),
+    pub cursor_idle: f32,
+    pub user_away: f32,
+    /// the app fills these in when he asks
+    pub want_photo: bool,
+    pub want_windows: bool,
+    pub windows: Vec<(isize, windows::Win32::Foundation::RECT)>,
+    pub photo_in: f32,
+    pub present_in: f32,
+    pub no_photos: bool,
+    /// is there anything in the album at all?
+    pub has_photos: bool,
+    pub dirty: bool,
+    bark_in: f32,
+    think_wait: f32,
+    pub snap: bool,
+    /// where he's taking your cursor, if he's allowed
+    pub steal: Option<Vec2>,
+}
+
+fn yaw_to(from: Vec2, to: Vec2) -> f32 {
+    let d = to - from;
+    d.x.atan2(d.y)
+}
+
+impl Levi {
+    pub fn new(at: Vec2) -> Levi {
+        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, perch: None, hiding: None, mouth: None, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0 }
+    }
+    pub fn head(&self) -> Vec3 {
+        self.body.joint(b::HEAD) + Vec3::Y * 0.2
+    }
+    fn set(&mut self, p: Pose) {
+        self.body.target = p;
+    }
+}
+
+impl Game {
+    pub fn new(s: Save, seed: u64, screens: Vec<(windows::Win32::Foundation::RECT, windows::Win32::Foundation::RECT)>, ppu: f32) -> Game {
+        let mut w = World::new(seed);
+        w.screens = screens;
+        w.ppu = ppu;
+        let at = s.pos.map(|(x, z)| Vec2::new(x, z)).unwrap_or_else(|| {
+            let r = w.screens.first().map_or((960.0, 900.0), |q| ((q.1.left + q.1.right) as f32 / 2.0, q.1.bottom as f32 - 60.0));
+            w.to_floor(Vec2::new(r.0, r.1))
+        });
+        let at = w.clamp(at, 0.4, TALL);
+        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None };
+        g.l.parked = g.s.parked;
+        g.photo_in = g.s.settings.photo_minutes * 60.0 * 0.25;
+        g.present_in = 60.0 * 14.0;
+        for o in g.s.out.clone() {
+            if let Some(k) = catalog::get(&o.id) {
+                let p = g.w.clamp(Vec2::new(o.x, o.z), World::radius(k), 0.1);
+                g.w.spawn(k, Vec3::new(p.x, World::radius(k), p.y));
+            }
+        }
+        g
+    }
+
+    /// What goes in the save about where everything is.
+    pub fn note(&mut self) {
+        self.s.out = self.w.things.iter().filter(|t| !t.loose && !t.gone).map(|t| crate::save::Out { id: t.kind.id.into(), x: t.pos.x, z: t.pos.z }).collect();
+        self.s.pos = Some((self.l.body.pos.x, self.l.body.pos.y));
+        self.s.parked = self.l.parked;
+        self.s.doing = self.doing();
+    }
+
+    pub fn doing(&self) -> String {
+        let l = &self.l;
+        if l.held {
+            return "Being carried about".into();
+        }
+        if l.asleep {
+            return "Fast asleep".into();
+        }
+        if l.pet > 0.0 {
+            return "Being petted".into();
+        }
+        if l.parked {
+            return "Sitting, like you asked".into();
+        }
+        match l.todo.front() {
+            Some(Do::Chase(_)) | Some(Do::Pounce(..)) => "Hunting your cursor",
+            Some(Do::Fetch(..)) => "Playing fetch",
+            Some(Do::Eat(..)) => "Eating",
+            Some(Do::Tug(..)) => "Winning at tug",
+            Some(Do::Zoom(_)) => "Having the zoomies",
+            Some(Do::Dig(_)) => "Digging",
+            Some(Do::Hide(_)) => "Hiding. You can't see him",
+            Some(Do::Haul(..)) | Some(Do::Leave(..)) => "Fetching something to show you",
+            Some(Do::Bath(..)) => "In the bath",
+            Some(Do::Tempt(_)) => "Watching what's in your hand",
+            Some(Do::BringIt(_)) => "Bringing you something",
+            _ => match l.last_idea {
+                "nap" => "Settling down for a nap",
+                "sit" | "lie" => "Taking it easy",
+                "toy" => "Busy with a toy",
+                _ => "Pottering about",
+            },
+        }
+        .into()
+    }
+
+    // ---- asked by you ------------------------------------------------------------------------------
+
+    fn clear(&mut self) {
+        self.steal = None;
+        self.l.todo.clear();
+        self.l.t = 0.0;
+        self.l.asleep = false;
+        self.l.hidden = false;
+        self.l.course = None;
+        let bd = &mut self.l.body;
+        (bd.shake, bd.shake_head, bd.chew, bd.paddle) = (0.0, 0.0, 0.0, 0.0);
+        self.l.scratch = 0.0;
+        for p in &mut self.w.photos {
+            p.hauled = false;
+        }
+        if let Some(h) = self.l.hiding.take() {
+            // step out from behind whatever it was
+            self.l.body.pos.x = h.edge + h.side * 0.4;
+            self.l.body.pos = self.w.clamp(self.l.body.pos, 0.4, TALL);
+        }
+    }
+    fn plan(&mut self, d: impl IntoIterator<Item = Do>) {
+        self.clear();
+        self.l.todo.extend(d);
+    }
+    fn letgo(&mut self) {
+        if let Some(id) = self.l.mouth.take() {
+            let v = self.l.body.dir() * 0.4;
+            if let Some(t) = self.w.get_mut(id) {
+                if t.hold == Hold::Levi {
+                    t.hold = Hold::Free;
+                    self.w.kick(id, Vec3::new(v.x, 0.3, v.y), Vec3::ZERO);
+                    if let Some(t) = self.w.get_mut(id) {
+                        t.thrown = 0.0;
+                    }
+                }
+            }
+        }
+    }
+    fn up(&mut self) {
+        self.l.parked = false;
+        self.l.perch = None;
+    }
+
+    /// One click: sit and stay, or up you get.
+    pub fn click(&mut self) {
+        if let Some(h) = &mut self.l.hiding {
+            if !h.found {
+                h.found = true;
+                let at = self.l.head();
+                self.w.say(at, "Found him!", [1.0, 0.85, 0.3, 1.0]);
+                self.reward(Stat::Seek, 8);
+                self.snd.push(Snd::Bark);
+                self.plan([Do::Leap(self.l.body.pos, 0.35, 0.5), Do::Spin(0.6), Do::Be(rig::BOW, 1.2)]);
+                return;
+            }
+        }
+        if self.l.parked {
+            self.up();
+            self.plan([Do::Be(rig::STRETCH, 1.1), Do::Be(rig::STAND, 0.4)]);
+        } else {
+            self.letgo();
+            self.clear();
+            self.l.parked = true;
+            self.snd.push(Snd::Click);
+        }
+        self.dirty = true;
+    }
+
+    pub fn place(&mut self) {
+        if self.l.parked {
+            return self.click();
+        }
+        self.letgo();
+        let p = self.l.body.pos;
+        let px = self.w.to_screen(Vec3::new(p.x, 0.0, p.y));
+        let r = self.w.screen_at(px).1;
+        // whichever corner is nearer
+        let x = if px.x < (r.left + r.right) as f32 / 2.0 { r.left as f32 / self.w.ppu + 0.65 } else { r.right as f32 / self.w.ppu - 0.65 };
+        let to = Vec2::new(x, self.w.bottom(p));
+        self.plan([Do::Go(to, RUN * 0.8, 0.12), Do::Face(to + Vec2::new(if px.x < (r.left + r.right) as f32 / 2.0 { 0.6 } else { -0.6 }, 1.0)), Do::Stay]);
+    }
+
+    pub fn come(&mut self) {
+        self.up();
+        let to = self.beside_cursor(0.55);
+        self.plan([Do::Go(to, TROT * 1.3, 0.25), Do::Face(self.w.to_floor(self.w.cursor)), Do::Be(Pose { wag: 0.9, wag_hz: 3.2, ..rig::SIT }, 3.0)]);
+    }
+
+    fn beside_cursor(&self, off: f32) -> Vec2 {
+        let c = self.w.to_floor(self.w.cursor);
+        let d = (self.l.body.pos - c).normalize_or(Vec2::X);
+        self.w.clamp(c + d * off + Vec2::Y * 0.3, 0.4, TALL)
+    }
+
+    pub fn pick_up(&mut self) {
+        self.letgo();
+        self.clear();
+        self.up();
+        self.l.held = true;
+        self.snd.push(Snd::Whine);
+    }
+
+    /// Let go of him. `ledge` is a window top under his paws, if there is one.
+    pub fn put_down(&mut self, ledge: Option<(isize, f32, f32)>) {
+        self.l.held = false;
+        let bd = &mut self.l.body;
+        bd.paddle = 0.0;
+        if let Some((hwnd, left, top)) = ledge {
+            let px = bd.pos.x * self.w.ppu;
+            self.l.perch = Some(Perch { hwnd, dx: px - left });
+            self.l.parked = true;
+            bd.y = 0.0;
+            bd.pos = self.w.to_floor(Vec2::new(px, top + 0.06 * self.w.ppu));
+            self.snd.push(Snd::Thud);
+            self.dirty = true;
+            return;
+        }
+        let bottom = self.w.bottom(bd.pos);
+        bd.vy = 0.0;
+        let parked = bd.pos.y > bottom - 0.55;
+        bd.pos = self.w.clamp(bd.pos, 0.4, TALL);
+        if parked {
+            bd.pos.y = bottom;
+            bd.yaw = 0.0;
+            self.l.parked = true;
+        }
+        self.l.fall_from = bd.y;
+        self.l.todo.push_back(Do::Shake(0.7));
+        self.dirty = true;
+    }
+
+    /// His window moved, or went away.
+    pub fn perch_moved(&mut self, rect: Option<(f32, f32)>) {
+        let Some(p) = self.l.perch else { return };
+        match rect {
+            Some((left, top)) => {
+                let to = self.w.to_floor(Vec2::new(left + p.dx, top + 0.06 * self.w.ppu));
+                let bd = &mut self.l.body;
+                if to.distance(bd.pos) > 0.001 {
+                    bd.pos = to;
+                    bd.replant();
+                    bd.motion = 1.0;
+                }
+            }
+            None => {
+                self.l.perch = None;
+                self.l.parked = false;
+                let (s, c) = cam();
+                let bd = &mut self.l.body;
+                bd.y = 0.9;
+                bd.vy = 0.8;
+                bd.pos.y += 0.9 * c / s;
+                bd.pos = self.w.clamp(bd.pos, 0.4, TALL);
+                self.l.todo.push_back(Do::Shake(0.6));
+                self.snd.push(Snd::Whine);
+            }
+        }
+    }
+
+    pub fn tell(&mut self, s: &str) {
+        let at = self.l.head() + Vec3::Y * 0.08;
+        self.w.say(at, s, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    pub fn reward(&mut self, stat: Stat, base: u32) {
+        let base = if stat == Stat::Dig && self.s.wearing.contains_key("backpack") { base + 3 } else { base };
+        let n = self.s.did(stat, base);
+        self.s.bond = (self.s.bond + 0.0025).min(1.0);
+        let at = self.l.head();
+        self.w.coins(at, n);
+        if n > 0 {
+            self.snd.push(Snd::Coin);
+        }
+        self.dirty = true;
+    }
+
+    pub fn command(&mut self, c: Cmd) {
+        self.dirty = true;
+        match c {
+            Cmd::Buy(id) => {
+                if self.s.buy(&id, self.clock.1).is_ok() {
+                    self.snd.push(Snd::Coin);
+                    let k = catalog::get(&id).unwrap();
+                    match k.cat {
+                        Cat::Wear => {
+                            let c = if id == "collar" { 0 } else { 1 + (self.w.rng.below(8)) };
+                            self.wear(&id, c);
+                        }
+                        Cat::Toy | Cat::Home if self.w.find(&id).is_none() => {
+                            self.take_out(&id, false);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Cmd::TakeOut(id, held) => {
+                self.take_out(&id, held);
+            }
+            Cmd::PutAway(id) => {
+                if let Some(t) = self.w.find(&id) {
+                    self.put_away(t);
+                }
+            }
+            Cmd::PutAllAway => {
+                for id in self.w.things.iter().map(|t| t.id).collect::<Vec<_>>() {
+                    self.put_away(id);
+                }
+            }
+            Cmd::Wear(id, c) => self.wear(&id, c),
+            Cmd::TakeOff(id) => {
+                self.s.wearing.remove(&id);
+            }
+            Cmd::Settings(st) => {
+                if !st.photos {
+                    self.photo_in = f32::MAX;
+                } else if st.photo_minutes != self.s.settings.photo_minutes || !self.s.settings.photos {
+                    self.photo_in = st.photo_minutes * 60.0;
+                }
+                self.s.settings = st;
+            }
+            Cmd::Trick(id) => self.trick(&id),
+            Cmd::Come => self.come(),
+            Cmd::Place => self.place(),
+            Cmd::Bath => self.bath(),
+            Cmd::Course => self.course(),
+            Cmd::Seek => {
+                self.up();
+                self.letgo();
+                self.want_windows = true;
+                self.plan([Do::Wait(0.15), Do::Hide(45.0)]);
+            }
+            Cmd::PhotoNow => {
+                self.up();
+                self.photo_in = 0.0;
+            }
+            Cmd::PhotoMode => self.snap = true,
+            Cmd::Quit => {}
+            Cmd::Dev(d) => self.dev(&d),
+        }
+    }
+
+    fn dev(&mut self, d: &str) {
+        let (a, v) = d.split_once(' ').unwrap_or((d, ""));
+        match a {
+            "coins" => self.s.coins += v.parse::<u32>().unwrap_or(1000),
+            "do" => {
+                self.up();
+                self.clear();
+                self.idea(Box::leak(v.to_string().into_boxed_str()));
+            }
+            "all" => {
+                for i in catalog::ITEMS {
+                    self.s.owned.entry(i.id.into()).or_insert(1);
+                }
+            }
+            "present" => self.present_in = 0.0,
+            "throw" => {
+                if let Some(id) = self.w.find(v) {
+                    let away = Vec2::from_angle(self.w.rng.range(0.0, TAU)) * 5.0;
+                    self.w.kick(id, Vec3::new(away.x, 4.0, away.y), Vec3::splat(3.0));
+                }
+            }
+            "need" => {
+                let mut f = v.split(' ');
+                let (n, x) = (f.next().unwrap_or(""), f.next().and_then(|x| x.parse().ok()).unwrap_or(0.5));
+                match n {
+                    "energy" => self.s.needs.energy = x,
+                    "food" => self.s.needs.food = x,
+                    _ => self.s.needs.fun = x,
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn wear(&mut self, id: &str, c: usize) {
+        if self.s.has(id) == 0 {
+            return;
+        }
+        let slot = catalog::slot(id);
+        self.s.wearing.retain(|k, _| catalog::slot(k) != slot);
+        self.s.wearing.insert(id.into(), c);
+        self.l.body.motion = 1.0;
+        if !self.l.parked && self.l.todo.is_empty() {
+            self.plan([Do::Spin(0.7), Do::Be(rig::SIT, 1.5)]);
+        }
+    }
+
+    fn put_away(&mut self, id: u32) {
+        if self.l.mouth == Some(id) {
+            self.l.mouth = None;
+        }
+        if let Some(t) = self.w.get(id) {
+            // uneaten food goes back in the cupboard
+            if t.kind.cat == Cat::Food && t.wear < 0.05 && !t.loose {
+                *self.s.owned.entry(t.kind.id.into()).or_insert(0) += 1;
+            }
+            let at = t.pos + Vec3::Y * 0.1;
+            self.w.burst(at, 8, Q::Glow, [0.8, 0.8, 0.85, 0.5], 0.05, 0.6);
+        }
+        self.w.remove(id);
+    }
+
+    pub fn take_out(&mut self, id: &str, held: bool) -> Option<u32> {
+        let k = catalog::get(id)?;
+        if k.cat == Cat::Wear || self.s.has(id) == 0 && !self.s.finds.contains(id) {
+            return None;
+        }
+        if k.cat == Cat::Food {
+            *self.s.owned.get_mut(id)? -= 1;
+        } else if let Some(t) = self.w.find(id) {
+            if held {
+                self.w.remove(t);
+            } else {
+                return Some(t);
+            }
+        }
+        // a dozen loose things is plenty: the oldest goes back in the box
+        if self.w.things.iter().filter(|t| !t.gone).count() >= 12 {
+            if let Some(old) = self.w.things.iter().filter(|t| t.hold == Hold::Free && t.kind.cat != Cat::Home).max_by(|a, b| a.age.total_cmp(&b.age)).map(|t| t.id) {
+                self.put_away(old);
+            }
+        }
+        let r = World::radius(k);
+        let at = if held {
+            self.w.to_floor(self.w.cursor)
+        } else {
+            // beside him, not on top of him or anything else
+            let mut p = self.l.body.pos;
+            for _ in 0..24 {
+                let a = self.w.rng.range(0.0, TAU);
+                let far = 0.75 + r + self.w.rng.range(0.0, 0.9);
+                p = self.w.clamp(self.l.body.pos + Vec2::from_angle(a) * far, r + 0.1, TALL * 0.8);
+                let clear = self.w.things.iter().all(|t| Vec2::new(t.pos.x, t.pos.z).distance(p) > r + World::radius(t.kind)) && p.distance(self.l.body.pos) > 0.45 + r * 0.7;
+                if clear {
+                    break;
+                }
+            }
+            p
+        };
+        let t = self.w.spawn(k, Vec3::new(at.x, if held { 0.45 } else { r + 0.5 }, at.y));
+        if held {
+            if let Some(t) = self.w.get_mut(t) {
+                t.hold = Hold::Cursor;
+            }
+        } else {
+            self.w.burst(Vec3::new(at.x, 0.15, at.y), 8, Q::Glow, [0.85, 0.85, 0.9, 0.5], 0.05, 0.7);
+        }
+        Some(t)
+    }
+
+    /// A toy was clicked without being dragged.
+    pub fn poke(&mut self, id: u32) {
+        let Some(t) = self.w.get_mut(id) else { return };
+        match t.kind.does {
+            Does::WindUp => {
+                t.on = 9.0;
+                self.snd.push(Snd::Wind);
+            }
+            Does::Drive => t.on = if t.on > 0.0 { 0.0 } else { 1e9 },
+            Does::Sprinkler => t.on = if t.on > 0.0 { 0.0 } else { 25.0 },
+            Does::Launch => self.launch(id),
+            Does::Squeak => {
+                self.snd.push(Snd::Squeak);
+                self.w.kick(id, Vec3::Y * 1.2, Vec3::splat(1.0));
+                if let Some(t) = self.w.get_mut(id) {
+                    t.thrown = 0.0;
+                }
+                if !self.l.parked && !self.busy() {
+                    let p = self.at(id);
+                    self.plan([Do::Face(p), Do::Be(Pose { head_r: 0.35, ear: 0.3, ..rig::STAND }, 0.9), Do::GoThing(id, TROT, 0.35)]);
+                }
+            }
+            Does::Honk => self.snd.push(Snd::Honk),
+            _ => {
+                // a torn plush gets stitched up
+                if t.wear > 0.3 {
+                    t.wear = 0.0;
+                    let p = t.pos;
+                    self.w.burst(p, 10, Q::Sparkle, [1.0, 0.95, 0.6, 1.0], 0.03, 0.9);
+                    self.w.say(p + Vec3::Y * 0.2, "Good as new", [1.0, 0.95, 0.7, 1.0]);
+                }
+            }
+        }
+    }
+
+    fn launch(&mut self, id: u32) {
+        let Some(t) = self.w.get(id) else { return };
+        let at = t.pos + Vec3::new(0.0, 0.24, 0.22);
+        let ball = match self.w.find("tennis_ball") {
+            Some(b) if self.w.get(b).is_some_and(|t| t.hold == Hold::Free) => b,
+            _ => match self.take_out("tennis_ball", false) {
+                Some(b) => b,
+                None => return,
+            },
+        };
+        let k = catalog::get("tennis_ball").unwrap();
+        let was = self.w.get(ball).map(|t| t.kind.id);
+        if was.is_some() {
+            self.w.remove(ball);
+            let b = self.w.spawn(k, at);
+            let x = self.w.rng.range(-3.5, 3.5);
+            let p = self.w.to_screen(at);
+            let (m, _) = self.w.screen_at(p);
+            // away from whichever edge is close
+            let dz = if p.y > (m.top + m.bottom) as f32 / 2.0 { -5.5 } else { 5.0 };
+            self.w.kick(b, Vec3::new(x, 5.2, dz), Vec3::splat(5.0));
+            self.w.burst(at, 8, Q::Glow, [0.9, 0.9, 0.95, 0.6], 0.05, 0.9);
+            self.snd.push(Snd::Launch);
+        }
+    }
+
+    pub fn trick(&mut self, id: &str) {
+        let Some(tr) = catalog::TRICKS.iter().find(|t| t.id == id) else { return };
+        if self.l.asleep {
+            self.l.asleep = false;
+        }
+        self.up();
+        self.letgo();
+        let know = self.s.tricks.get(id).copied().unwrap_or(0.0);
+        let face = self.w.to_floor(self.w.cursor);
+        // early on he often gives you something else entirely
+        let got = self.w.rng.chance(0.35 + know * 0.65);
+        let mut d = vec![Do::Face(face)];
+        if !got {
+            let wrong: [Do; 4] = [Do::Be(Pose { head_r: 0.45, ear: 0.2, ..rig::SIT }, 1.6), Do::Bark(1), Do::Be(rig::BOW, 1.1), Do::Scratch(1.4)];
+            d.push(wrong[self.w.rng.below(4)].clone());
+        } else {
+            match tr.id {
+                "paw" => d.extend([Do::Be(rig::SIT, 0.5), Do::Be(rig::PAW, 1.5), Do::Be(rig::SIT, 0.5)]),
+                "spin" => d.push(Do::Spin(0.75)),
+                "speak" => d.extend([Do::Be(rig::SIT, 0.4), Do::Bark(1)]),
+                "beg" => d.extend([Do::Be(rig::SIT, 0.4), Do::Be(rig::BEG, 1.8), Do::Be(rig::SIT, 0.3)]),
+                "roll" => d.extend([Do::Be(rig::LIE, 0.6), Do::Roll(1.3), Do::Be(rig::LIE, 0.3)]),
+                "bow" => d.push(Do::Be(rig::BOW, 1.5)),
+                _ => d.extend([Do::Be(rig::STAND, 0.25), Do::Be(rig::DEAD, 2.8)]),
+            }
+        }
+        d.push(Do::Learn(if got { tr.id } else { "" }));
+        self.plan(d);
+    }
+
+    fn bath(&mut self) {
+        if self.s.has("kiddie_pool") == 0 {
+            return self.tell("He needs a pool first");
+        }
+        self.up();
+        self.letgo();
+        let Some(id) = self.w.having(Does::Pool).or_else(|| self.take_out("kiddie_pool", false)) else { return };
+        let at = self.at(id);
+        self.l.scrub = 0.0;
+        self.plan([Do::GoThing(id, TROT, 0.85), Do::Leap(at, 0.35, 0.5), Do::Splash, Do::Bath(id, 40.0)]);
+    }
+
+    fn course(&mut self) {
+        if self.s.has("agility_jump") == 0 {
+            return self.tell("He needs a jump first");
+        }
+        self.up();
+        self.letgo();
+        for id in ["agility_jump", "tunnel"] {
+            if self.s.has(id) > 0 && self.w.find(id).is_none() {
+                self.take_out(id, false);
+            }
+        }
+        let mut obs: Vec<(u32, Does, Vec2)> = self.w.things.iter().filter(|t| matches!(t.kind.does, Does::Jump | Does::Tunnel)).map(|t| (t.id, t.kind.does, Vec2::new(t.pos.x, t.pos.z))).collect();
+        obs.sort_by(|a, b| a.2.x.total_cmp(&b.2.x));
+        let mut d = vec![];
+        for _ in 0..2 {
+            for &(id, does, p) in &obs {
+                d.extend(self.obstacle(id, does, p, RUN * 0.85));
+            }
+            obs.reverse();
+        }
+        d.push(Do::CourseEnd(0.0));
+        d.extend([Do::Leap(self.l.body.pos, 0.3, 0.45), Do::Be(rig::BOW, 1.2)]);
+        self.plan(d);
+        self.l.course = Some(0.0);
+    }
+
+    fn obstacle(&mut self, id: u32, does: Does, p: Vec2, speed: f32) -> Vec<Do> {
+        let me = self.l.body.pos;
+        if does == Does::Tunnel {
+            let s = if me.x < p.x { -1.0 } else { 1.0 };
+            let (a, z) = (self.w.clamp(p + Vec2::X * s * 0.95, 0.35, TALL), self.w.clamp(p - Vec2::X * s * 0.95, 0.35, TALL));
+            vec![Do::Go(a, speed, 0.15), Do::Go(z, speed, 0.15)]
+        } else {
+            let s = if me.y < p.y { -1.0 } else { 1.0 };
+            let (a, z) = (self.w.clamp(p + Vec2::Y * s * 0.75, 0.35, TALL), self.w.clamp(p - Vec2::Y * s * 0.75, 0.35, TALL));
+            let skill = self.s.stats.get(&Stat::Course).copied().unwrap_or(0) as f32;
+            let clean = self.w.rng.chance(0.7 + (skill * 0.02).min(0.27));
+            let mut v = vec![Do::Go(a, speed, 0.12), Do::Leap(z, if clean { 0.52 } else { 0.30 }, 0.62)];
+            if !clean {
+                v.insert(1, Do::Knock(id));
+            }
+            v
+        }
+    }
+
+    fn at(&self, id: u32) -> Vec2 {
+        self.w.get(id).map_or(self.l.body.pos, |t| Vec2::new(t.pos.x, t.pos.z))
+    }
+    /// Is he in the middle of something you started?
+    fn busy(&self) -> bool {
+        self.l.held || self.l.course.is_some() || self.l.todo.iter().any(|d| matches!(d, Do::Haul(..) | Do::Leave(..) | Do::Bring(..) | Do::Bath(..) | Do::Learn(_) | Do::Hide(_) | Do::Eat(..) | Do::Stay | Do::Tug(..)))
+    }
+
+    // ---- every frame ----------------------------------------------------------------------------------
+
+    pub fn update(&mut self, dt: f32) {
+        self.needs(dt);
+        self.petting(dt);
+        self.l.t += dt;
+        let was = self.l.body.pos;
+        self.l.look = None;
+        self.l.body.stiff = 9.0;
+        self.l.body.breath_hz = 0.38;
+        self.l.wet = (self.l.wet - dt * 0.02).max(0.0);
+        let puffed = ((0.35 - self.s.needs.energy) * 2.0).clamp(0.0, 1.0);
+        let ran = self.l.body.vel.length() > 2.0;
+        let pant = if self.l.asleep || self.l.mouth.is_some() { 0.0 } else if ran { 0.8 } else { puffed * 0.7 };
+        self.l.body.pant += (pant - self.l.body.pant) * (1.0 - (-dt * if pant > self.l.body.pant { 1.5 } else { 0.35 }).exp());
+        self.bark_in -= dt;
+        if let Some(c) = &mut self.l.course {
+            *c += dt;
+        }
+        if self.l.held {
+            self.carried(dt);
+        } else if self.l.body.y > 0.0 && !matches!(self.l.todo.front(), Some(Do::Leap(..))) {
+            // falling
+            let bd = &mut self.l.body;
+            bd.vel = Vec2::ZERO;
+            bd.vy -= crate::world::G * dt;
+            bd.y += bd.vy * dt;
+            bd.target = rig::STAND;
+            if bd.y <= 0.0 {
+                bd.y = 0.0;
+                bd.vy = 0.0;
+                bd.replant();
+                bd.pose.hip -= 0.12;
+                bd.pose.chest -= 0.14;
+                self.snd.push(Snd::Thud);
+            }
+        } else if self.l.pet > 0.0 && !matches!(self.l.todo.front(), Some(Do::Bath(..))) {
+            self.enjoy(dt);
+        } else {
+            self.notice();
+            if let Some(d) = self.l.todo.front().cloned() {
+                if self.act(&d, dt) {
+                    self.l.t = 0.0;
+                    if self.l.todo.front() == Some(&d) || matches!((&d, self.l.todo.front()), (Do::Tug(..), Some(Do::Tug(..)))) {
+                        self.l.todo.pop_front();
+                    }
+                }
+            } else if self.l.parked {
+                self.sit_tight(dt);
+            } else {
+                self.l.body.vel *= (-dt * 9.0).exp();
+                self.l.set(rig::STAND);
+                self.think_wait -= dt;
+                if self.think_wait <= 0.0 {
+                    self.think_wait = 0.25;
+                    self.think();
+                }
+            }
+        }
+        // whatever he's up to, all of him stays below the top of the screen
+        if !self.l.held && self.l.perch.is_none() {
+            let p = self.l.body.pos;
+            let top = self.w.top(p, TALL + self.l.body.y * 0.9);
+            if p.y < top {
+                self.l.body.pos.y = top.min(p.y + dt * 3.5);
+            }
+        }
+        self.gaze(dt);
+        self.l.body.step(dt);
+        if self.l.body.step_sound && self.l.body.vel.length() > 0.4 {
+            self.snd.push(Snd::Paw(self.l.body.vel.length()));
+        }
+        // whatever's in his mouth
+        let v = (self.l.body.pos - was) / dt.max(1e-3);
+        if let Some(id) = self.l.mouth {
+            let (p, q) = self.l.body.mouth();
+            if self.w.get(id).is_some() {
+                self.w.carry(id, p, q, Vec3::new(v.x, 0.0, v.y));
+                self.l.body.target.jaw = self.l.body.target.jaw.max(0.28);
+            } else {
+                self.l.mouth = None;
+            }
+        }
+        let solid = !self.l.held && !self.l.hidden && self.l.perch.is_none() && self.l.mouth.is_none() && !matches!(self.l.todo.front(), Some(Do::Fetch(..) | Do::Take(_) | Do::Eat(..)));
+        let (pos, y, yaw) = (self.l.body.pos, self.l.body.y, self.l.body.yaw);
+        self.w.step(dt, pos, y, yaw, solid);
+        self.happenings();
+    }
+
+    fn happenings(&mut self) {
+        for n in std::mem::take(&mut self.w.noises) {
+            self.snd.push(match n {
+                Noise::Bounce(h) => Snd::Bounce(h),
+                Noise::Squeak => Snd::Squeak,
+                Noise::Honk => Snd::Honk,
+                Noise::Splash => Snd::Splash,
+                Noise::Pop => Snd::Pop,
+                Noise::Thud => Snd::Thud,
+            });
+        }
+        for p in std::mem::take(&mut self.w.treats) {
+            let id = self.w.spawn(catalog::get("biscuit").unwrap(), p + Vec3::Y * 0.1);
+            let v = Vec3::new(self.w.rng.range(-0.8, 0.8), 1.4, self.w.rng.range(-0.8, 0.8));
+            self.w.kick(id, v, Vec3::splat(3.0));
+            if let Some(t) = self.w.get_mut(id) {
+                t.loose = true;
+                t.thrown = 0.0;
+            }
+        }
+        // photos he's shown you that you've looked at
+        for i in 0..self.w.photos.len() {
+            let p = &mut self.w.photos[i];
+            if !p.seen && !p.hauled && (p.hover || p.held) {
+                p.seen = true;
+                self.reward(Stat::Photo, 5);
+                if !self.busy() && !self.l.parked {
+                    self.plan([Do::Hearts(3), Do::Be(Pose { wag: 1.0, wag_hz: 3.4, ..rig::STAND }, 1.6)]);
+                }
+            }
+        }
+    }
+
+    fn needs(&mut self, dt: f32) {
+        let st = &self.s.settings;
+        let hour = dt / 3600.0;
+        let n = &mut self.s.needs;
+        let busy = (self.l.body.vel.length() / 3.0).min(1.0);
+        if self.l.asleep {
+            n.energy += hour * 3.2 * if self.w.having(Does::Bed).is_some() { 1.5 } else { 1.0 };
+        } else if self.l.parked {
+            n.energy += hour * 0.4;
+        } else {
+            n.energy -= hour * (0.30 + busy * 4.0) * (1.5 - st.energy);
+        }
+        n.food -= hour * 0.11 * (0.6 + st.greed * 0.8);
+        n.fun -= hour * 0.35 * (0.5 + st.energy);
+        n.love -= hour * 0.22 * (0.4 + st.cling);
+        n.clean -= hour * 0.05;
+        for v in [&mut n.energy, &mut n.food, &mut n.fun, &mut n.love, &mut n.clean] {
+            *v = v.clamp(0.0, 1.0);
+        }
+        self.photo_in -= dt;
+        self.present_in -= dt;
+    }
+
+    fn quiet_now(&self) -> bool {
+        let s = &self.s.settings;
+        let h = self.clock.0 / 60.0;
+        s.quiet && if s.quiet_from <= s.quiet_to { h >= s.quiet_from && h < s.quiet_to } else { h >= s.quiet_from || h < s.quiet_to }
+    }
+    fn night(&self) -> bool {
+        let h = self.clock.0 / 60.0;
+        !(6.5..22.5).contains(&h)
+    }
+
+    // ---- being handled ----------------------------------------------------------------------------------
+
+    /// Is this pixel on him? Measured against his actual body, not a box.
+    pub fn on_him(&self, px: Vec2) -> bool {
+        if self.l.hidden {
+            return false;
+        }
+        if let Some(h) = self.l.hiding {
+            if (px.x / self.w.ppu - h.edge) * h.side < 0.0 {
+                return false;
+            }
+        }
+        let bd = &self.l.body;
+        let s = |i: usize| self.w.to_screen(bd.joint(i));
+        let near = |a: Vec2, z: Vec2, r: f32| {
+            let e = z - a;
+            let t = ((px - a).dot(e) / e.length_squared().max(1e-3)).clamp(0.0, 1.0);
+            (a + e * t).distance(px) < r * self.w.ppu
+        };
+        near(s(b::ROOT), s(b::CHEST), 0.19)
+            || near(s(b::HEAD), s(b::HEAD) + (s(b::HEAD) - s(b::NECK)) * 0.5, 0.17)
+            || near(s(b::HEAD), self.w.to_screen(bd.mouth().0), 0.10)
+            || (0..4).any(|i| near(s(b::LEG[i]), s(b::LEG[i] + if i < 2 { 2 } else { 3 }), 0.08))
+            || near(s(b::TAIL[0]), s(b::TAIL[2]), 0.08)
+    }
+
+    fn petting(&mut self, dt: f32) {
+        let v = self.w.cursor_v / self.w.ppu;
+        self.l.pet = (self.l.pet - dt).max(0.0);
+        if self.l.held || self.l.ignore > 0.0 {
+            self.l.ignore -= dt;
+            self.l.rub = 0.0;
+            return;
+        }
+        if v.length() > 0.5 && self.on_him(self.w.cursor) {
+            // back and forth is a stroke; just passing over isn't
+            let d = if v.x.abs() > v.y.abs() { v.x.signum() } else { v.y.signum() * 2.0 };
+            if d != self.l.rub_dir {
+                self.l.rub_dir = d;
+                self.l.rub += 0.55;
+            }
+            self.l.rub += v.length().min(8.0) * dt * 0.35;
+            if self.l.rub > 1.8 {
+                if self.l.pet <= 0.0 && self.l.pet_time == 0.0 {
+                    self.l.asleep = false;
+                }
+                self.l.pet = 1.3;
+            }
+        } else {
+            self.l.rub = (self.l.rub - dt * 1.4).max(0.0);
+        }
+    }
+
+    fn enjoy(&mut self, dt: f32) {
+        let l = &mut self.l;
+        l.body.vel = Vec2::ZERO;
+        l.pet_time += dt;
+        self.s.needs.love = (self.s.needs.love + dt * 0.03).min(1.0);
+        let c = self.w.to_floor(self.w.cursor);
+        let lean = (c.x - l.body.pos.x).signum() * 0.18;
+        // keep it up and he rolls over for a belly rub
+        let pose = if l.pet_time > 4.5 && l.perch.is_none() {
+            rig::BACK
+        } else if l.parked || l.pet_time > 1.4 {
+            Pose { lid: 0.75, wag: 0.8, wag_hz: 3.0, head_r: lean, head_p: -0.22, ear: -0.08, ..rig::SIT }
+        } else {
+            Pose { lid: 0.7, wag: 1.0, wag_hz: 3.4, head_r: lean, head_p: -0.15, ..rig::STAND }
+        };
+        l.body.stiff = 7.0;
+        l.set(pose);
+        l.scratch += dt;
+        if l.scratch > 0.55 {
+            l.scratch = 0.0;
+            let at = l.head();
+            self.w.hearts(at, 1);
+        }
+        if l.pet_time > 3.0 && l.pet_time - dt <= 3.0 {
+            self.reward(Stat::Pet, 3);
+            self.s.bond = (self.s.bond + 0.004).min(1.0);
+        }
+        if self.l.pet <= dt * 1.5 {
+            let long = self.l.pet_time > 4.5;
+            self.l.pet_time = 0.0;
+            self.l.rub = 0.0;
+            self.l.pet = 0.0;
+            if !self.l.parked {
+                self.plan(if long { vec![Do::Be(rig::LIE, 0.7), Do::Shake(0.6)] } else { vec![Do::Be(Pose { wag: 0.9, ..rig::SIT }, 1.8)] });
+            }
+        }
+    }
+
+    fn carried(&mut self, dt: f32) {
+        let (s, c) = cam();
+        let v = self.w.cursor_v / self.w.ppu;
+        let bd = &mut self.l.body;
+        bd.y = 0.34;
+        bd.vy = 0.0;
+        bd.vel = Vec2::ZERO;
+        // hung by the scruff from the cursor, swinging a little
+        let scruff = bd.dir() * 0.16;
+        let to = Vec2::new(self.w.cursor.x / self.w.ppu, (self.w.cursor.y / self.w.ppu + (bd.y + 0.68) * c) / s) - scruff;
+        let to = Vec2::new(to.x, to.y.max(self.w.top(to, TALL * 0.9 + bd.y)));
+        bd.pos = bd.pos.lerp(to, 1.0 - (-dt * 30.0).exp());
+        let sway = (v.x * -0.05).clamp(-0.5, 0.5);
+        if v.x.abs() > 1.2 {
+            bd.turn(if v.x > 0.0 { 1.1 } else { -1.1 }, 5.0, dt);
+        }
+        bd.target = Pose { roll: sway, ..rig::HELD };
+        bd.stiff = 12.0;
+        let lively = (v.length() * 0.25 + 0.35).min(1.0);
+        bd.paddle += (lively - bd.paddle) * dt * 4.0;
+    }
+
+    /// Parked: he stays put, whatever happens, but he's still alive.
+    fn sit_tight(&mut self, dt: f32) {
+        let sleepy = self.night() || self.quiet_now();
+        let l = &mut self.l;
+        l.body.vel = Vec2::ZERO;
+        l.idle += dt;
+        let t = l.idle;
+        // a slow drift from sitting to lying to asleep
+        let phase = if sleepy { t * 4.0 } else { t };
+        let pose = if phase < 100.0 {
+            rig::SIT
+        } else if phase < 240.0 {
+            rig::LIE
+        } else if phase < 420.0 {
+            rig::HEAD_DOWN
+        } else {
+            rig::CURL
+        };
+        l.asleep = phase >= 420.0;
+        l.body.stiff = 4.0;
+        // now and then, some small sign of life
+        let beat = (t * 0.11).floor();
+        let r = ((beat * 78.233).sin() * 43758.547).fract().abs();
+        let into = t * 0.11 - beat;
+        let mut p = pose;
+        if !l.asleep && into < 0.22 {
+            match (r * 6.0) as u32 {
+                0 => p.head_r = 0.4,
+                1 => (p.jaw, p.lid, p.head_p) = (0.95, 0.95, -0.35),
+                2 => p.head_y = 0.8,
+                3 => p.head_y = -0.8,
+                4 => p.wag = 0.7,
+                _ => p.tongue = 0.0,
+            }
+        }
+        l.set(p);
+        if l.asleep {
+            self.snooze(dt);
+        }
+    }
+
+    fn snooze(&mut self, dt: f32) {
+        self.l.body.breath_hz = 0.22;
+        self.l.zed -= dt;
+        if self.l.zed < 0.0 {
+            self.l.zed = self.w.rng.range(5.0, 9.0);
+            let at = self.l.head();
+            self.w.zed(at);
+        }
+    }
+
+    /// Point his head and eyes at whatever's interesting.
+    fn gaze(&mut self, dt: f32) {
+        let l = &mut self.l;
+        if l.asleep || l.held || l.body.target.lid > 0.6 || l.body.target.free > 0.5 {
+            return;
+        }
+        let held = self.w.things.iter().find(|t| t.hold == Hold::Cursor && t.kind.cat != Cat::Home).map(|t| (Vec2::new(t.pos.x, t.pos.z), t.pos.y));
+        let at = l.look.or(held).or_else(|| {
+            // the cursor, when it's moving and near enough to care about
+            (self.cursor_idle < 2.5).then(|| (self.w.to_floor(self.w.cursor), 0.3)).filter(|(c, _)| c.distance(l.body.pos) < 6.0)
+        });
+        let (mut hy, mut hp) = (0.0, 0.0);
+        if let Some((p, h)) = at {
+            let d = p - l.body.pos;
+            let far = d.length().max(0.35);
+            hy = wrap(d.x.atan2(d.y) - l.body.yaw);
+            // don't stare over his own shoulder
+            hy = if hy.abs() > 2.3 { 0.0 } else { hy.clamp(-1.15, 1.15) };
+            hp = -((h - 0.72) / far).atan().clamp(-0.6, 0.7) * 0.8;
+        }
+        let t = &mut l.body.target;
+        if t.neck < 0.8 {
+            t.head_y += hy * 0.85;
+            t.head_p += hp;
+        }
+        let e = Vec2::new((hy - t.head_y * 0.8).clamp(-0.35, 0.35), 0.0);
+        l.body.eye += (e - l.body.eye) * (1.0 - (-dt * 10.0).exp());
+    }
+
+    /// Walk or run somewhere; true once he's there.
+    fn go(&mut self, to: Vec2, speed: f32, near: f32, dt: f32) -> bool {
+        let bd = &mut self.l.body;
+        let d = to - bd.pos;
+        let dist = d.length();
+        if dist < near {
+            bd.vel *= (-dt * 12.0).exp();
+            return bd.vel.length() < 0.5 || dist < near * 0.5;
+        }
+        let off = bd.turn(d.x.atan2(d.y), if speed > 2.0 { 8.0 } else { 4.6 }, dt).abs();
+        let facing = (1.0 - off / 1.4).clamp(0.0, 1.0);
+        let want = speed * facing * (dist / 0.55).clamp(0.25, 1.0);
+        let now = bd.vel.length();
+        let sp = now + (want - now).clamp(-14.0 * dt, 6.5 * dt);
+        bd.vel = bd.dir() * sp;
+        bd.stiff = 11.0;
+        let run = speed > 2.0;
+        bd.target = Pose { tail: if run { 0.55 } else { 0.1 }, wag: if run { 0.1 } else { 0.35 }, ..rig::STAND };
+        self.l.idle = 0.0;
+        false
+    }
+
+    /// Things happening around him that he'd drop everything for.
+    fn notice(&mut self) {
+        if self.l.parked || self.l.held || self.busy() {
+            return;
+        }
+        let me = self.l.body.pos;
+        // something thrown
+        let flying = self.w.things.iter().find(|t| t.thrown > 4.6 && t.hold == Hold::Free && !matches!(t.kind.cat, Cat::Home) && Some(t.id) != self.l.mouth).map(|t| (t.id, t.kind.cat, t.kind.joy, t.kind.does));
+        if let Some((id, cat, joy, does)) = flying {
+            if does == Does::Laser || does == Does::Wand || does == Does::Bubbles {
+                return;
+            }
+            if !matches!(self.l.todo.front(), Some(Do::Fetch(i, _)) if *i == id) {
+                let keen = joy * 0.6 + self.s.needs.energy * 0.6 + self.s.settings.energy * 0.4 + if self.l.asleep { -0.5 } else { 0.0 };
+                let p = self.at(id);
+                if cat == Cat::Food || keen > 0.45 {
+                    self.letgo();
+                    self.plan([if cat == Cat::Food { Do::Eat(id, 0.0) } else { Do::Fetch(id, 0.0) }]);
+                } else {
+                    // watches it go by
+                    if let Some(t) = self.w.get_mut(id) {
+                        t.thrown = 0.0;
+                    }
+                    self.plan([Do::Face(p), Do::Be(rig::LIE, 3.0)]);
+                }
+            }
+            return;
+        }
+        // something interesting in your hand
+        let held = self.w.things.iter().find(|t| t.hold == Hold::Cursor).map(|t| (t.id, t.kind.does, t.kind.cat, t.age, Vec2::new(t.pos.x, t.pos.z)));
+        if let Some((id, does, cat, age, p)) = held {
+            if age < 0.4 || cat == Cat::Home {
+                return;
+            }
+            let on_it = matches!(self.l.todo.front(), Some(Do::Chase(_) | Do::Tug(..) | Do::Pounce(..)));
+            if does == Does::Rope {
+                if !on_it && p.distance(me) < 5.0 {
+                    self.letgo();
+                    self.l.tug = 0.0;
+                    self.plan([Do::Tug(id, 0.0)]);
+                }
+            } else if matches!(does, Does::Laser | Does::Wand | Does::Bubbles) && !on_it {
+                self.letgo();
+                self.plan([Do::Chase(6.0)]);
+            } else if !on_it && !self.l.asleep && !matches!(self.l.todo.front(), Some(Do::Tempt(_))) {
+                self.letgo();
+                self.plan([Do::Tempt(id)]);
+            }
+            return;
+        }
+        // food on the floor
+        if !self.l.asleep && !matches!(self.l.todo.front(), Some(Do::Eat(..) | Do::Fetch(..))) {
+            let greed = self.s.settings.greed;
+            let hungry = self.s.needs.food < 0.97;
+            if let Some((id, p)) = self.w.things.iter().find(|t| t.kind.cat == Cat::Food && t.hold == Hold::Free && t.wear < 1.0 && t.age > 0.5 && !(t.kind.does == Does::Refuse && t.on > 0.0)).map(|t| (t.id, Vec2::new(t.pos.x, t.pos.z))) {
+                if hungry && (p.distance(me) < 2.0 + greed * 9.0) {
+                    self.letgo();
+                    self.plan([Do::Eat(id, 0.0)]);
+                }
+            }
+        }
+    }
+
+    /// Carry on with one thing. True when it's finished.
+    fn act(&mut self, d: &Do, dt: f32) -> bool {
+        let t = self.l.t;
+        let me = self.l.body.pos;
+        let stop = |g: &mut Game| g.l.body.vel *= (-dt * 11.0).exp();
+        match *d {
+            Do::Tempt(id) => {
+                let Some(th) = self.w.get(id).filter(|t| t.hold == Hold::Cursor) else { return true };
+                let (p, y, food) = (Vec2::new(th.pos.x, th.pos.z), th.pos.y, th.kind.cat == Cat::Food);
+                let speed = self.w.phys.vel(th.body.unwrap_or_default()).length();
+                self.l.look = Some((p, y));
+                let d = p.distance(me);
+                // stays where he is for small moves, comes along for big ones
+                let near = if self.l.body.vel.length() > 0.2 { 0.72 } else { 1.15 };
+                if d > near {
+                    let to = self.w.clamp(p + (me - p).normalize_or(Vec2::Y) * 0.6, 0.35, TALL);
+                    if to.distance(me) > 0.15 {
+                        self.go(to, if d > 2.2 { RUN * 0.8 } else { TROT }, 0.1, dt);
+                        return false;
+                    }
+                }
+                stop(self);
+                let yaw = yaw_to(me, p);
+                let off = wrap(yaw - self.l.body.yaw);
+                // the head goes first, the body follows once it's a stretch
+                if off.abs() > 0.45 || self.l.body.vel.length() > 0.1 {
+                    self.l.body.turn(yaw, 4.2, dt);
+                }
+                self.l.set(if off.abs() > 0.9 {
+                    Pose { wag: 0.7, ..rig::STAND }
+                } else if food {
+                    Pose { wag: 0.9, tongue: 0.4, jaw: 0.25, ..rig::SIT }
+                } else if speed > 1.5 {
+                    // waving it about gets him ready to spring
+                    Pose { wag: 1.0, wag_hz: 3.6, ..rig::BOW }
+                } else {
+                    Pose { wag: 0.9, wag_hz: 3.2, ..rig::STAND }
+                });
+                false
+            }
+            Do::Steal(to, s) => {
+                let there = self.go(to, RUN * 0.7, 0.3, dt);
+                self.l.body.target.jaw = 0.2;
+                let m = self.l.body.mouth().0;
+                self.steal = Some(self.w.to_screen(m));
+                if there || t > s {
+                    self.steal = None;
+                    return true;
+                }
+                false
+            }
+            Do::Wait(s) => {
+                stop(self);
+                t > s
+            }
+            Do::Be(p, s) => {
+                stop(self);
+                self.l.set(p);
+                t > s
+            }
+            Do::Go(to, sp, near) => self.go(to, sp, near, dt) || t > 14.0,
+            Do::GoThing(id, sp, near) => {
+                let Some(th) = self.w.get(id) else { return true };
+                let p = Vec2::new(th.pos.x, th.pos.z);
+                self.l.look = Some((p, th.pos.y));
+                self.go(p, sp, near, dt) || t > 12.0
+            }
+            Do::Face(p) => {
+                stop(self);
+                self.l.set(rig::STAND);
+                let yaw = yaw_to(me, p);
+                self.l.body.turn(yaw, 5.0, dt).abs() < 0.08 || t > 1.5
+            }
+            Do::Take(id) => {
+                stop(self);
+                self.l.set(Pose { jaw: 0.5, ..rig::SNIFF });
+                if t > 0.22 {
+                    self.take(id);
+                    return true;
+                }
+                false
+            }
+            Do::Drop => {
+                stop(self);
+                self.l.set(Pose { neck: 0.7, head_p: 0.3, ..rig::STAND });
+                if t > 0.25 {
+                    self.letgo();
+                    return true;
+                }
+                false
+            }
+            Do::Eat(id, _) => self.eat(id, dt),
+            Do::Chase(s) => self.chase(s, dt),
+            Do::Pounce(to, _) => {
+                self.l.look = Some((to, 0.0));
+                if t < 0.55 {
+                    // wiggle, wiggle...
+                    stop(self);
+                    self.l.set(Pose { bend: (t * 26.0).sin() * 0.12, wag: 0.7, wag_hz: 4.0, ..rig::CROUCH });
+                    let y = yaw_to(me, to);
+                    self.l.body.turn(y, 7.0, dt);
+                    false
+                } else {
+                    self.l.todo.pop_front();
+                    let end = self.w.clamp(to - (to - me).normalize_or_zero() * 0.25, 0.35, TALL);
+                    self.l.todo.push_front(Do::Leap(end, 0.36, 0.42));
+                    self.l.t = 0.0;
+                    self.l.from = me;
+                    false
+                }
+            }
+            Do::Fetch(id, _) => self.fetch(id, dt),
+            Do::BringIt(_) => {
+                let Some(id) = self.l.mouth else { return true };
+                let to = self.beside_cursor(0.55);
+                if self.go(to, TROT * 1.25, 0.4, dt) || t > 9.0 {
+                    let c = self.w.to_floor(self.w.cursor);
+                    self.l.todo.extend([Do::Face(c), Do::Drop, Do::Go(me + (me - c).normalize_or(Vec2::X) * 0.35, WALK, 0.1), Do::Face(c), Do::Be(rig::BOW, 2.2), Do::Be(Pose { wag: 0.8, ..rig::STAND }, 3.0)]);
+                    let _ = id;
+                    return true;
+                }
+                false
+            }
+            Do::Tug(id, _) => self.tug(id, dt),
+            Do::Zoom(s) => {
+                if me.distance(self.l.zoom_at) < 0.7 || t < dt * 1.5 {
+                    self.l.zoom_at = if self.s.settings.calm { Vec2::new(self.w.random_spot(me).x, self.w.bottom(me)) } else { self.w.random_spot(me) };
+                }
+                let to = self.l.zoom_at;
+                self.go(to, RUN * 1.15, 0.3, dt);
+                self.l.body.target.tail = 1.1;
+                self.l.body.target.ear = 0.15;
+                self.s.needs.fun = (self.s.needs.fun + dt * 0.03).min(1.0);
+                t > s
+            }
+            Do::Dig(s) => {
+                stop(self);
+                let a = self.w.time * 17.0;
+                let mut p = rig::DIG;
+                for i in 0..2 {
+                    let k = (a + i as f32 * PI).sin();
+                    p.foot[i] = [0.0, 0.05 + 0.05 * k, 0.05 - 0.09 * k];
+                }
+                self.l.body.stiff = 26.0;
+                self.l.set(p);
+                if self.w.rng.chance(dt * 11.0) {
+                    let f = self.l.body.dir();
+                    let at = Vec3::new(me.x + f.x * 0.28, 0.03, me.y + f.y * 0.28);
+                    self.w.burst(at, 2, Q::Glow, [0.52, 0.40, 0.28, 0.75], 0.035, 1.2);
+                    self.snd.push(Snd::Scratch);
+                }
+                if t > s {
+                    let base = 5 + self.w.rng.below(10) as u32;
+                    self.reward(Stat::Dig, base);
+                    return true;
+                }
+                false
+            }
+            Do::Nap(s) => {
+                stop(self);
+                let p = if t < 2.0 { rig::LIE } else if t < 6.0 { rig::HEAD_DOWN } else if (self.w.time * 0.004).fract() < 0.7 { rig::CURL } else { rig::SIDE };
+                self.l.asleep = t > 6.0;
+                self.l.body.stiff = 3.5;
+                let mut p = p;
+                if self.l.asleep {
+                    // dreaming of squirrels
+                    let k = (self.w.time * 0.13).fract();
+                    if k < 0.12 {
+                        self.l.body.paddle = 0.35;
+                        p.wag = 0.3;
+                    } else {
+                        self.l.body.paddle = 0.0;
+                    }
+                    self.snooze(dt);
+                }
+                self.l.set(p);
+                if t > s || (self.s.needs.energy > 0.97 && t > 40.0 && !self.night()) {
+                    self.l.asleep = false;
+                    self.l.body.paddle = 0.0;
+                    self.reward(Stat::Nap, 2);
+                    self.l.todo.extend([Do::Be(rig::STRETCH, 1.3), Do::Shake(0.5)]);
+                    return true;
+                }
+                false
+            }
+            Do::Leap(to, h, s) => {
+                if t <= dt * 1.5 {
+                    self.l.from = me;
+                }
+                let u = (t / s).min(1.0);
+                let bd = &mut self.l.body;
+                bd.vel = Vec2::ZERO;
+                if self.l.from.distance(to) > 0.1 {
+                    let y = yaw_to(self.l.from, to);
+                    bd.turn(y, 9.0, dt);
+                }
+                bd.pos = self.l.from.lerp(to, u);
+                let was = bd.y;
+                bd.y = 4.0 * h * u * (1.0 - u);
+                bd.vy = (bd.y - was) / dt.max(1e-3);
+                bd.stiff = 14.0;
+                bd.target = Pose { tail: 0.6, ear: 0.35, ..rig::STAND };
+                if u >= 1.0 {
+                    bd.y = 0.0;
+                    bd.vy = 0.0;
+                    bd.replant();
+                    bd.pose.chest -= 0.10;
+                    bd.pose.hip -= 0.07;
+                    self.snd.push(Snd::Thud);
+                    return true;
+                }
+                false
+            }
+            Do::Spin(s) => {
+                stop(self);
+                self.l.body.yaw = wrap(self.l.body.yaw + TAU / s * dt);
+                self.l.set(Pose { bend: 0.5, head_y: 0.4, wag: 0.8, ..rig::STAND });
+                t > s
+            }
+            Do::Roll(s) => {
+                stop(self);
+                let u = body::ease(t / s);
+                let bd = &mut self.l.body;
+                let mut p = rig::BACK.mix(&rig::LIE, (u * 2.0 - 1.0).abs().powi(3));
+                p.roll = u * TAU;
+                p.free = (1.0 - (u * 2.0 - 1.0).abs().powi(6)).max(0.0);
+                bd.stiff = 30.0;
+                bd.target = p;
+                bd.pos.x -= dt / s * 0.5 * bd.yaw.cos();
+                if t > s {
+                    bd.pose.roll -= TAU;
+                    bd.target.roll = 0.0;
+                    return true;
+                }
+                false
+            }
+            Do::Scratch(s) => {
+                stop(self);
+                let k = (self.w.time * 40.0).sin();
+                let mut p = Pose { head_r: 0.45, head_y: 0.55, bend: 0.4, lid: 0.7, ..rig::SIT };
+                p.foot[2] = [0.03, 0.34 + 0.035 * k, 0.30 + 0.03 * k];
+                self.l.body.stiff = 24.0;
+                self.l.set(p);
+                self.l.body.motion = 1.0;
+                t > s
+            }
+            Do::Shake(s) => {
+                stop(self);
+                self.l.set(rig::STAND);
+                let u = (t / s).min(1.0);
+                self.l.body.shake = (u * PI).sin();
+                if self.l.wet > 0.05 && self.w.rng.chance(dt * 40.0) {
+                    let at = self.l.body.joint(b::SPINE);
+                    self.w.burst(at, 3, Q::Drop, [0.55, 0.80, 0.98, 0.9], 0.02, 2.2);
+                }
+                if t > s {
+                    self.l.body.shake = 0.0;
+                    self.l.wet *= 0.3;
+                    return true;
+                }
+                false
+            }
+            Do::Kill(s) => {
+                // the squirrel is not getting away this time
+                stop(self);
+                self.l.set(Pose { neck: 0.4, ..rig::STAND });
+                self.l.body.shake_head = 1.0;
+                if let Some(id) = self.l.mouth {
+                    let squeak = self.w.get(id).is_some_and(|t| t.kind.does == Does::Squeak);
+                    if squeak && self.w.rng.chance(dt * 2.5) {
+                        self.snd.push(Snd::Squeak);
+                    }
+                    if let Some(t) = self.w.get_mut(id).filter(|t| t.kind.id.starts_with("plush")) {
+                        t.wear += dt * 0.12;
+                        if t.wear > 0.4 && self.w.rng.chance(dt * 6.0) {
+                            let at = self.l.body.mouth().0;
+                            self.w.burst(at, 2, Q::Glow, [1.0, 1.0, 0.98, 0.95], 0.04, 0.9);
+                        }
+                    }
+                }
+                if t > s {
+                    self.l.body.shake_head = 0.0;
+                    return true;
+                }
+                false
+            }
+            Do::Bark(n) => {
+                stop(self);
+                let k = t / 0.42;
+                let into = k.fract();
+                let p = Pose { jaw: if into < 0.35 { 0.95 } else { 0.05 }, head_p: if into < 0.35 { -0.3 } else { 0.0 }, wag: 0.6, ear: if into < 0.35 { 0.25 } else { 0.0 }, ..self.l.body.target };
+                self.l.body.stiff = 28.0;
+                self.l.set(Pose { hip: 0.0, chest: 0.0, foot: [[0.0; 3]; 4], hock: 0.0, tail: 0.2, neck: 0.0, head_y: 0.0, head_r: 0.0, ..p });
+                if into * 0.42 <= dt {
+                    self.snd.push(Snd::Bark);
+                }
+                k >= n as f32
+            }
+            Do::Hearts(n) => {
+                let at = self.l.head();
+                self.w.hearts(at, n);
+                true
+            }
+            Do::Did(s, c) => {
+                self.reward(s, c);
+                true
+            }
+            Do::Splash => {
+                let at = Vec3::new(me.x, 0.15, me.y);
+                self.w.burst(at, 30, Q::Drop, [0.55, 0.80, 0.98, 0.9], 0.026, 2.8);
+                self.l.wet = 1.0;
+                self.snd.push(Snd::Splash);
+                true
+            }
+            Do::Leaves(id) => {
+                let at = self.w.get(id).map_or(me, |t| Vec2::new(t.pos.x, t.pos.z));
+                for c in [[0.85, 0.33, 0.17], [0.91, 0.54, 0.17], [0.94, 0.73, 0.23], [0.71, 0.26, 0.16]] {
+                    self.w.burst(Vec3::new(at.x, 0.12, at.y), 8, Q::Sparkle, [c[0], c[1], c[2], 1.0], 0.045, 2.6);
+                }
+                self.snd.push(Snd::Scratch);
+                true
+            }
+            Do::Leave(side, photo) => {
+                let px = self.w.to_screen(Vec3::new(me.x, 0.0, me.y));
+                let m = self.w.screen_at(px).0;
+                let edge = if side > 0.0 { m.right as f32 } else { m.left as f32 } / self.w.ppu + side * 1.0;
+                self.go(Vec2::new(edge, me.y), TROT * 1.35, 0.2, dt);
+                if (me.x - edge) * side > -0.25 {
+                    self.l.body.vel = Vec2::ZERO;
+                    self.l.hidden = true;
+                    if photo {
+                        self.want_photo = true;
+                    }
+                    return true;
+                }
+                false
+            }
+            Do::Haul(side, to) => self.haul(side, to, dt),
+            Do::Bring(id, side) => {
+                if t < 1.2 {
+                    self.l.body.vel = Vec2::ZERO;
+                    return false;
+                }
+                self.l.hidden = false;
+                self.l.body.replant();
+                self.l.body.yaw = -side * PI / 2.0;
+                if let Some(k) = catalog::get(id) {
+                    let known = self.w.find(id);
+                    let t = known.unwrap_or_else(|| self.w.spawn(k, Vec3::new(me.x, 0.3, me.y)));
+                    if k.cat == Cat::Find {
+                        if let Some(t) = self.w.get_mut(t) {
+                            t.loose = true;
+                        }
+                        if self.s.finds.insert(id.into()) {
+                            self.dirty = true;
+                        }
+                    }
+                    self.take(t);
+                    let name = k.name;
+                    if k.cat == Cat::Find {
+                        self.tell(name);
+                    }
+                }
+                self.l.todo.push_back(Do::BringIt(0.0));
+                true
+            }
+            Do::Hide(s) => self.hide(s, dt),
+            Do::Bath(id, s) => {
+                stop(self);
+                let Some(_) = self.w.get(id) else { return true };
+                self.l.wet = 1.0;
+                let sad = 1.0 - self.l.scrub;
+                self.l.set(Pose { ear: -0.12 * sad, head_p: 0.12 * sad, lid: 0.3 * sad, wag: 0.6 * self.l.scrub, ..rig::SIT });
+                // scrub him with the cursor
+                let v = self.w.cursor_v.length() / self.w.ppu;
+                if v > 0.6 && self.on_him(self.w.cursor) {
+                    self.l.scrub += dt * 0.16;
+                    if self.w.rng.chance(dt * 16.0) {
+                        let p = self.l.body.joint([b::SPINE, b::CHEST, b::HEAD, b::ROOT][self.w.rng.below(4)]);
+                        let (x, y) = (self.w.rng.range(-0.2, 0.2), self.w.rng.range(0.0, 0.2));
+                        let size = self.w.rng.range(0.03, 0.07);
+                        self.w.add_bit(crate::world::Bit { p: p + Vec3::new(x, y, 0.1), v: Vec3::new(x, 0.25, 0.0), kind: Q::Bubble, size, grow: 0.0, col: [0.85, 0.94, 1.0, 0.95], life: 1.6, age: 0.0, g: 0.0, spin: 0.0, text: None }, true);
+                    }
+                }
+                let clean = self.l.scrub >= 1.0;
+                if clean || t > s {
+                    if clean {
+                        self.s.needs.clean = 1.0;
+                        self.reward(Stat::Bath, 15);
+                        self.tell("Squeaky clean");
+                    }
+                    let out = self.w.clamp(me + Vec2::new(0.2, 1.1), 0.4, TALL);
+                    self.l.pet = 0.0;
+                    self.l.todo.extend([Do::Leap(out, 0.35, 0.5), Do::Shake(1.5), Do::Zoom(6.0)]);
+                    return true;
+                }
+                false
+            }
+            Do::CourseEnd(_) => {
+                if let Some(c) = self.l.course.take() {
+                    let best = self.s.best_course.is_none_or(|b| c < b);
+                    if best {
+                        self.s.best_course = Some(c);
+                    }
+                    self.tell(&if best { format!("{c:.1}s  new best!") } else { format!("{c:.1}s") });
+                    self.reward(Stat::Course, if best { 15 } else { 8 });
+                    let at = self.l.head();
+                    if best {
+                        self.w.confetti(at);
+                    }
+                }
+                for t in &mut self.w.things {
+                    if t.kind.does == Does::Jump {
+                        t.on = 0.0;
+                    }
+                }
+                true
+            }
+            Do::Launch(id) => {
+                self.launch(id);
+                true
+            }
+            Do::Stay => {
+                self.l.parked = true;
+                self.l.idle = 0.0;
+                self.dirty = true;
+                true
+            }
+            Do::Learn(tr) => {
+                if tr.is_empty() {
+                    self.tell("Close enough");
+                    return true;
+                }
+                let k = self.s.tricks.entry(tr.into()).or_insert(0.0);
+                let was = *k;
+                *k = (*k + 0.09).min(1.0);
+                let learnt = was < 1.0 && *k >= 1.0;
+                self.reward(Stat::Trick, if learnt { 26 } else { 1 });
+                if learnt {
+                    let name = catalog::TRICKS.iter().find(|t| t.id == tr).map_or("", |t| t.name);
+                    self.tell(&format!("Learned: {name}!"));
+                    let at = self.l.head();
+                    self.w.confetti(at);
+                }
+                true
+            }
+            Do::Knock(id) => {
+                if let Some(t) = self.w.get_mut(id) {
+                    t.on = 1.0;
+                }
+                self.snd.push(Snd::Bounce(0.6));
+                true
+            }
+        }
+    }
+
+    fn take(&mut self, id: u32) {
+        self.letgo();
+        if let Some(t) = self.w.get_mut(id).filter(|t| t.hold == Hold::Free) {
+            t.hold = Hold::Levi;
+            t.thrown = 0.0;
+            t.bite = ROPE_N / 2;
+            self.l.mouth = Some(id);
+        }
+    }
+
+    fn eat(&mut self, id: u32, dt: f32) -> bool {
+        let Some(t) = self.w.get(id) else {
+            self.l.body.chew = 0.0;
+            return true;
+        };
+        if t.hold == Hold::Cursor || self.l.t > 25.0 {
+            self.l.body.chew = 0.0;
+            return true;
+        }
+        let k = t.kind;
+        let p = Vec2::new(t.pos.x, t.pos.z);
+        let (y, thrown) = (t.pos.y, t.thrown > 0.0);
+        let me = self.l.body.pos;
+        self.l.look = Some((p, y));
+        // snapped out of the air
+        if thrown && y > 0.35 && p.distance(self.l.head().xz_()) < 0.42 {
+            self.reward(Stat::Catch, 3);
+            self.swallow(id);
+            return true;
+        }
+        let reach = if k.does == Does::Bowl { 0.52 } else { 0.42 };
+        if p.distance(me) > reach + 0.05 && self.l.body.chew == 0.0 {
+            self.go(p, if thrown || self.s.settings.greed > 0.6 { RUN * 0.75 } else { TROT }, reach, dt);
+            return false;
+        }
+        self.l.body.vel *= (-dt * 14.0).exp();
+        let yaw = yaw_to(me, p);
+        self.l.body.turn(yaw, 6.0, dt);
+        if k.does == Does::Refuse && self.w.rng.chance(0.7) && self.l.body.chew == 0.0 {
+            // sniffs it, looks at you, walks off
+            if let Some(t) = self.w.get_mut(id) {
+                t.on = 1.0;
+            }
+            let c = self.w.to_floor(self.w.cursor);
+            self.l.todo.extend([Do::Be(rig::SNIFF, 1.3), Do::Face(c), Do::Be(Pose { head_r: 0.4, ..rig::STAND }, 1.6), Do::Go(self.w.clamp(me + (me - p).normalize_or(Vec2::X), 0.4, TALL), WALK, 0.1)]);
+            self.tell("No thank you");
+            return true;
+        }
+        self.l.set(if k.does == Does::Bowl { rig::EAT } else { Pose { head_p: 0.95, ..rig::EAT } });
+        self.l.body.chew = 1.0;
+        let secs = if k.does == Does::Bowl { 5.0 } else { 0.9 + k.joy * 3.0 };
+        let mut done = false;
+        if let Some(t) = self.w.get_mut(id) {
+            t.wear += dt / secs;
+            done = t.wear >= 1.0;
+        }
+        if self.w.rng.chance(dt * 5.0) {
+            self.w.burst(Vec3::new(p.x, 0.06, p.y), 1, Q::Dot, [0.70, 0.48, 0.28, 1.0], 0.010, 0.8);
+            self.snd.push(Snd::Munch);
+        }
+        if done {
+            self.swallow(id);
+            return true;
+        }
+        false
+    }
+
+    fn swallow(&mut self, id: u32) {
+        let Some(k) = self.w.get(id).map(|t| t.kind) else { return };
+        self.l.body.chew = 0.0;
+        self.w.remove(id);
+        let n = &mut self.s.needs;
+        n.food = (n.food + k.joy).min(1.0);
+        n.fun = (n.fun + 0.05).min(1.0);
+        *self.s.fond.entry(k.id.into()).or_insert(0.0) += 0.05;
+        self.reward(Stat::Eat, 1);
+        self.l.todo.clear();
+        match k.does {
+            Does::Sticky => {
+                // ...still at it
+                for i in 0..5 {
+                    self.l.todo.push_back(Do::Be(Pose { jaw: 0.6, tongue: 0.9, head_p: -0.25, head_r: if i % 2 == 0 { 0.25 } else { -0.25 }, ..rig::SIT }, 0.45));
+                    self.l.todo.push_back(Do::Be(Pose { jaw: 0.05, lid: 0.4, ..rig::SIT }, 0.35));
+                }
+            }
+            Does::Party => {
+                let at = self.l.head();
+                self.w.confetti(at);
+                self.l.todo.extend([Do::Leap(self.l.body.pos, 0.4, 0.5), Do::Spin(0.7), Do::Zoom(5.0)]);
+            }
+            _ => self.l.todo.extend([Do::Be(Pose { tongue: 0.8, jaw: 0.25, wag: 0.9, ..rig::STAND }, 0.8)]),
+        }
+    }
+
+    fn chase(&mut self, secs: f32, dt: f32) -> bool {
+        let me = self.l.body.pos;
+        let toy = self.w.things.iter().find(|t| t.hold == Hold::Cursor).map(|t| t.kind.does);
+        let c = self.w.clamp(self.w.to_floor(self.w.cursor) + Vec2::Y * if toy.is_some() { 0.5 } else { 0.1 }, 0.35, TALL);
+        self.l.look = Some((c, 0.1));
+        self.s.needs.fun = (self.s.needs.fun + dt * 0.02).min(1.0);
+        let t = self.l.t;
+        // bubbles are for popping
+        if toy == Some(Does::Bubbles) || !self.w.puffs.is_empty() {
+            let nose = self.l.body.mouth().0;
+            let mut popped = None;
+            let mut nearest: Option<(f32, Vec3)> = None;
+            for p in self.w.puffs.iter_mut().filter(|p| p.bubbles) {
+                for q in p.bits.iter_mut() {
+                    let d = (q.p - nose).length();
+                    if d < 0.24 && q.age > 0.6 {
+                        q.age = q.life;
+                        popped = Some(q.p);
+                    }
+                    if nearest.is_none_or(|n| d < n.0) {
+                        nearest = Some((d, q.p));
+                    }
+                }
+            }
+            if let Some(p) = popped {
+                self.w.burst(p, 5, Q::Dot, [0.8, 0.92, 1.0, 0.9], 0.012, 0.8);
+            }
+            if let Some((_, p)) = nearest {
+                let to = Vec2::new(p.x, p.z);
+                self.l.look = Some((to, p.y));
+                if self.go(to, RUN * 0.6, 0.28, dt) {
+                    self.l.set(Pose { hip: -0.05, chest: 0.12, head_p: -0.5, jaw: 0.6, ..rig::STAND });
+                }
+                return false;
+            }
+        }
+        let keep = toy.is_some_and(|d| matches!(d, Does::Laser | Does::Wand | Does::Bubbles));
+        if !keep && (t > secs || self.cursor_idle > 4.0) {
+            return true;
+        }
+        let dist = c.distance(me);
+        if dist < 1.0 && dist > 0.4 && self.cursor_idle > 0.25 && self.l.body.vel.length() < 2.6 {
+            // it's stopped. Now's his chance
+            self.l.todo.push_front(Do::Pounce(c, 0.0));
+            self.l.t = 0.0;
+            return false;
+        }
+        if dist <= 0.4 {
+            self.l.body.vel *= (-dt * 10.0).exp();
+            let y = yaw_to(me, c);
+            self.l.body.turn(y, 5.0, dt);
+            self.l.set(if (self.w.time * 0.5).fract() < 0.5 { rig::BOW } else { Pose { wag: 0.9, ..rig::SNIFF } });
+            if self.s.settings.thief && !keep && t > 1.0 && self.w.rng.chance(dt * 0.35) {
+                let to = me.lerp(self.w.random_spot(me), 0.5);
+                self.tell("Mine!");
+                self.l.todo.push_back(Do::Steal(to, 2.5));
+                return true;
+            }
+            return !keep && t > 3.0 && self.cursor_idle > 1.5;
+        }
+        self.go(c, if dist > 2.0 { RUN } else { TROT * 1.3 }, 0.38, dt);
+        false
+    }
+
+    fn fetch(&mut self, id: u32, dt: f32) -> bool {
+        let Some(t) = self.w.get(id) else { return true };
+        if t.hold == Hold::Cursor {
+            // you've got it back: ready for the next one
+            self.l.todo.push_back(Do::Be(rig::BOW, 2.0));
+            return true;
+        }
+        let v = t.body.map_or(Vec3::ZERO, |h| self.w.phys.vel(h));
+        let (pos, thrown, joy, k, bounces) = (t.pos, t.thrown > 0.0, t.kind.joy, t.kind, t.bounces);
+        let me = self.l.body.pos;
+        let flat = Vec2::new(pos.x, pos.z);
+        self.l.look = Some((flat, pos.y));
+        let aim = self.w.clamp(flat + Vec2::new(v.x, v.z) * 0.22, 0.3, TALL);
+        let d = flat.distance(me);
+        // leaps for it
+        if thrown && pos.y > 0.45 && pos.y < 1.5 && d < 0.62 && self.l.body.y == 0.0 {
+            if self.w.rng.chance(0.55 + self.s.bond * 0.3) {
+                self.take(id);
+                self.reward(Stat::Catch, 3);
+                let at = self.l.head();
+                self.w.burst(at, 7, Q::Sparkle, [1.0, 0.93, 0.5, 1.0], 0.035, 1.1);
+                self.l.todo.push_back(Do::Leap(self.w.clamp(me + self.l.body.vel * 0.3, 0.35, TALL), 0.42, 0.5));
+                self.finish_fetch(k.id, joy, bounces);
+                return true;
+            } else if let Some(t) = self.w.get_mut(id) {
+                t.thrown = 0.4;
+            }
+        }
+        if self.l.t > 14.0 {
+            return true;
+        }
+        if d < 0.40 && pos.y < 0.4 {
+            self.l.todo.push_back(Do::Take(id));
+            self.finish_fetch(k.id, joy, bounces);
+            return true;
+        }
+        self.go(aim, RUN, 0.12, dt);
+        false
+    }
+
+    fn finish_fetch(&mut self, kind: &str, joy: f32, _b: u32) {
+        self.s.needs.fun = (self.s.needs.fun + 0.06 + joy * 0.05).min(1.0);
+        *self.s.fond.entry(kind.into()).or_insert(0.0) += 0.03;
+        let m = self.s.settings.mischief;
+        if self.w.rng.chance(0.05 + m * 0.16) {
+            // keep-away!
+            self.l.todo.extend([Do::Zoom(3.5), Do::Be(rig::BOW, 0.8)]);
+        } else if kind.starts_with("plush") && self.w.rng.chance(0.5) {
+            self.l.todo.push_back(Do::Kill(1.4));
+        }
+        self.l.todo.extend([Do::BringIt(0.0), Do::Did(Stat::Fetch, 2)]);
+    }
+
+    fn tug(&mut self, id: u32, dt: f32) -> bool {
+        let Some(t) = self.w.get(id) else { return true };
+        let (yours, bite) = (t.hold == Hold::Cursor, t.bite);
+        let his = if t.hold_end == 0 { ROPE_N - 1 } else { 0 };
+        let end = self.w.bead(t, his);
+        let hand = self.w.bead(t, t.hold_end);
+        let me = self.l.body.pos;
+        let c = Vec2::new(hand.x, hand.z);
+        let mine = self.l.mouth == Some(id);
+        if !mine {
+            if !yours {
+                return true;
+            }
+            self.l.look = Some((Vec2::new(end.x, end.z), end.y));
+            let p = Vec2::new(end.x, end.z);
+            if p.distance(self.l.body.mouth().0.xz_()) < 0.26 || p.distance(me) < 0.38 {
+                if let Some(t) = self.w.get_mut(id) {
+                    t.bite = his;
+                }
+                self.l.mouth = Some(id);
+                self.l.tug = 0.0;
+                self.l.t = 0.0;
+                self.snd.push(Snd::Growl);
+            } else {
+                self.go(p, TROT * 1.5, 0.3, dt);
+            }
+            return self.l.t > 15.0;
+        }
+        if !yours {
+            // you let go. He won
+            self.tell("He wins!");
+            self.reward(Stat::Tug, 4);
+            if let Some(t) = self.w.get_mut(id) {
+                t.hold = Hold::Levi;
+                t.bite = bite;
+            }
+            self.l.todo.extend([Do::Zoom(3.0), Do::Kill(1.2), Do::BringIt(0.0)]);
+            return true;
+        }
+        let d = me - c;
+        let dist = d.length();
+        let dir = d.normalize_or(Vec2::X);
+        // the rope is only so long
+        let len = 0.95;
+        let taut = (dist - len).max(-0.3);
+        let strain = (self.w.time * 7.0).sin() * 0.5 + 0.5;
+        let pull = 0.55 + strain * 0.5;
+        let v = if taut > 0.0 { -dir * (taut * 9.0).min(4.0) } else { dir * pull };
+        self.l.body.vel = v;
+        self.l.body.turn(yaw_to(me, c), 6.0, dt);
+        self.l.set(Pose { neck: 0.45 + strain * 0.2, fwd: -0.07 - strain * 0.05, ..rig::PULL });
+        self.l.look = None;
+        self.l.body.pos = self.w.clamp(self.l.body.pos, 0.35, TALL);
+        if self.w.rng.chance(dt * 0.9) {
+            self.snd.push(Snd::Growl);
+        }
+        // hard steady pulling wears him down; he gets tougher as you go
+        self.l.tug += (taut.max(0.0) * 2.4 - 0.10) * dt;
+        self.l.tug = self.l.tug.max(-0.5);
+        self.s.needs.fun = (self.s.needs.fun + dt * 0.03).min(1.0);
+        if self.l.tug > 1.0 {
+            self.l.mouth = None;
+            self.tell("You win!");
+            self.reward(Stat::Tug, 6);
+            self.l.todo.extend([Do::Be(Pose { hip: -0.05, ..rig::STAND }, 0.4), Do::Be(rig::BOW, 1.4), Do::Bark(1)]);
+            return true;
+        }
+        if self.l.t > 11.0 + self.s.settings.energy * 5.0 {
+            if let Some(t) = self.w.get_mut(id) {
+                t.hold = Hold::Levi;
+            }
+            self.tell("He wins!");
+            self.reward(Stat::Tug, 4);
+            self.l.todo.extend([Do::Zoom(3.0), Do::Kill(1.2), Do::BringIt(0.0)]);
+            return true;
+        }
+        false
+    }
+
+    fn haul(&mut self, side: f32, to_x: f32, dt: f32) -> bool {
+        // waiting for the picture to load
+        let Some(i) = self.w.photos.iter().position(|p| p.hauled) else {
+            if self.no_photos || self.l.t > 6.0 {
+                self.no_photos = false;
+                self.l.hidden = false;
+                let p = self.w.random_spot(self.w.clamp(self.l.body.pos, 0.5, TALL));
+                self.l.todo.push_back(Do::Go(p, TROT, 0.3));
+                return true;
+            }
+            self.l.t = self.l.t.max(0.0);
+            return false;
+        };
+        self.l.hidden = false;
+        let ppu = self.w.ppu;
+        let half = self.w.photos[i].half();
+        let bd = &mut self.l.body;
+        bd.yaw = side * PI / 2.0;
+        let tugging = (self.w.time * 5.2).sin();
+        let speed = 0.62 + 0.5 * tugging.max(-0.4);
+        bd.vel = Vec2::new(-side * speed, 0.0);
+        bd.stiff = 12.0;
+        bd.target = Pose { head_p: 0.05 + 0.1 * tugging, ..rig::PULL };
+        // he has it by the near top corner; the rest drags behind
+        let m = self.w.to_screen(self.l.body.mouth().0);
+        let p = &mut self.w.photos[i];
+        let rot = side * (0.10 + 0.05 * tugging);
+        p.spin = (rot - p.rot) * 4.0;
+        p.rot += (rot - p.rot) * (1.0 - (-dt * 6.0).exp());
+        let corner = Vec2::from_angle(p.rot).rotate(Vec2::new(-side * half.x, -half.y * 0.35));
+        p.c = m - corner + Vec2::new(side * 4.0, 0.0);
+        p.dirty = true;
+        if (self.l.body.pos.x - to_x) * side < 0.0 || self.l.t > 30.0 {
+            p.hauled = false;
+            p.spin = -side * 1.4;
+            self.snd.push(Snd::Thud);
+            let me = self.l.body.pos;
+            let c = self.w.to_floor(self.w.cursor);
+            let aside = self.w.clamp(me + Vec2::new(-side * 0.5, 0.35), 0.4, TALL);
+            let _ = ppu;
+            self.l.todo.extend([Do::Go(aside, WALK, 0.1), Do::Face(c), Do::Be(Pose { wag: 1.0, wag_hz: 3.0, tongue: 0.6, jaw: 0.3, ..rig::SIT }, 6.0)]);
+            return true;
+        }
+        false
+    }
+
+    fn hide(&mut self, secs: f32, dt: f32) -> bool {
+        let me = self.l.body.pos;
+        if self.l.hiding.is_none() {
+            // behind a window's edge if there's a good one, else just off the screen
+            let ppu = self.w.ppu;
+            let px = self.w.to_screen(Vec3::new(me.x, 0.0, me.y));
+            let m = self.w.screen_at(px).0;
+            let mut spots: Vec<(isize, f32, f32, f32)> = vec![];
+            for &(h, r) in self.windows.iter().take(1) {
+                let (l, rr) = (r.left as f32, r.right as f32);
+                let z = ((r.bottom as f32 - 0.25 * ppu).min(m.bottom as f32 - 60.0)) / (ppu * cam().0);
+                if rr - l > 2.2 * ppu && r.bottom - r.top > (1.3 * ppu) as i32 {
+                    if rr < m.right as f32 - 1.0 * ppu {
+                        spots.push((h, 1.0, rr / ppu, z));
+                    }
+                    if l > m.left as f32 + 1.0 * ppu {
+                        spots.push((h, -1.0, l / ppu, z));
+                    }
+                }
+            }
+            if spots.is_empty() {
+                let z = self.w.rng.range(0.45, 0.95) * (m.bottom - m.top) as f32 + m.top as f32;
+                let z = z / (ppu * cam().0);
+                spots.push((0, 1.0, m.left as f32 / ppu, z));
+                spots.push((0, -1.0, m.right as f32 / ppu, z));
+            }
+            let (hwnd, side, edge, z) = spots[self.w.rng.below(spots.len())];
+            self.l.hiding = Some(Hiding { hwnd, side, edge, found: false });
+            self.l.body.pos = Vec2::new(edge - side * 0.75, z);
+            self.l.body.yaw = side * PI / 2.0;
+            self.l.body.vel = Vec2::ZERO;
+            self.l.body.replant();
+            self.w.burst(Vec3::new(me.x, 0.2, me.y), 12, Q::Glow, [0.8, 0.8, 0.86, 0.6], 0.07, 1.0);
+            self.snd.push(Snd::Pop);
+            return false;
+        }
+        let h = self.l.hiding.unwrap();
+        // out he peeks, and back
+        let k = (self.l.t * 0.19).fract();
+        let out = if k > 0.45 { ((k - 0.45) / 0.55 * PI).sin().powf(0.5) } else { 0.0 };
+        let x = h.edge - h.side * (0.75 - 0.52 * out);
+        self.l.body.pos.x += (x - self.l.body.pos.x) * (1.0 - (-dt * 7.0).exp());
+        self.l.body.vel = Vec2::ZERO;
+        self.l.body.replant();
+        self.l.set(Pose { ear: 0.2 * out, head_r: 0.25 * out * h.side, wag: 0.4, ..rig::CROUCH });
+        if self.l.t > secs {
+            self.clear();
+            self.l.todo.extend([Do::Leap(self.l.body.pos, 0.3, 0.45), Do::Bark(2)]);
+            self.tell("Here I am!");
+            return false;
+        }
+        false
+    }
+
+    // ---- what now? ----------------------------------------------------------------------------------------
+
+    fn think(&mut self) {
+        let st = self.s.settings.clone();
+        let n = self.s.needs;
+        let me = self.l.body.pos;
+        let quiet = self.quiet_now();
+        self.l.body.paddle = 0.0;
+        // appointments
+        if !st.calm && !quiet && self.user_away < 120.0 {
+            if st.photos && self.has_photos && self.photo_in <= 0.0 {
+                self.photo_in = st.photo_minutes * 60.0 * self.w.rng.range(0.8, 1.25);
+                return self.idea("photo");
+            }
+            if st.presents && self.present_in <= 0.0 {
+                self.present_in = 60.0 * self.w.rng.range(18.0, 40.0);
+                return self.idea("present");
+            }
+        }
+        let cursor = self.w.to_floor(self.w.cursor);
+        let near = cursor.distance(me) < 5.0;
+        let toys = self.w.things.iter().any(|t| t.kind.cat == Cat::Toy && t.hold == Hold::Free);
+        let active = (0.35 + n.energy) * (0.4 + st.energy);
+        let play = (1.3 - n.fun) * active;
+        let night = self.night() as u8 as f32;
+        let have = |d: Does| self.w.having(d).is_some();
+        let on = |c: bool| c as u8 as f32;
+        let loud = on(!st.calm && !quiet);
+        let mut ideas: Vec<(&'static str, f32)> = vec![
+            ("wander", 1.0),
+            ("sit", 1.1 + on(st.calm)),
+            ("lie", 0.7 + (1.0 - n.energy) + on(st.calm)),
+            ("nap", (0.55 - n.energy).max(0.0) * 7.0 + night * 1.6 + on(quiet) * 9.0 + on(self.user_away > 240.0) * 1.5),
+            ("chase", loud * on(near && self.cursor_idle < 3.0) * play * 2.2),
+            ("sniff", loud * on(near && self.cursor_idle > 5.0) * 0.5 * st.cling),
+            ("toy", on(toys) * play * 1.4),
+            ("bring", loud * on(toys && self.cursor_idle < 20.0) * play * 0.9),
+            ("zoom", loud * play * 0.35 * if self.clock.0 > 17.0 * 60.0 { 1.6 } else { 0.8 } * on(n.energy > 0.5)),
+            ("dig", loud * 0.28 * (0.5 + st.mischief)),
+            ("scratch", 0.35 + (1.0 - n.clean) * 0.7),
+            ("stretch", 0.4),
+            ("tail", loud * 0.18 * st.mischief),
+            ("love", on(self.cursor_idle < 60.0) * loud * (1.0 - n.love) * st.cling * 1.6),
+            ("hungry", on(n.food < 0.3 && self.user_away < 60.0) * 1.4),
+            ("hide", loud * 0.10 * st.mischief * on(self.cursor_idle < 30.0)),
+            ("bark", loud * 0.12 * on(st.barks)),
+            ("roll", 0.16),
+            ("hydrant", on(have(Does::Hydrant)) * 0.45),
+            ("pool", loud * on(have(Does::Pool)) * play * 0.7),
+            ("leaves", loud * on(have(Does::Leaves)) * play * 0.9),
+            ("box", on(have(Does::Boxy)) * 0.5),
+            ("den", on(have(Does::Den)) * (0.35 + (1.0 - st.brave) * 0.3)),
+            ("obstacle", loud * on(have(Does::Jump) || have(Does::Tunnel)) * play * 0.6),
+            ("sprinkler", loud * on(self.w.things.iter().any(|t| t.kind.does == Does::Sprinkler && t.on > 0.0)) * 5.0),
+            ("butterfly", loud * on(have(Does::Flutter)) * play * 0.9),
+            ("launcher", loud * on(have(Does::Launch) && self.w.find("tennis_ball").is_some()) * play * 0.8 * (0.2 + self.s.bond)),
+            ("critter", loud * on(self.w.things.iter().any(|t| matches!(t.kind.does, Does::WindUp | Does::Drive) && t.on > 0.0)) * 6.0),
+        ];
+        for i in &mut ideas {
+            if i.0 == self.l.last_idea {
+                i.1 *= 0.12;
+            }
+        }
+        let total: f32 = ideas.iter().map(|i| i.1.max(0.0)).sum();
+        let mut pick = self.w.rng.f() * total;
+        for (id, w) in ideas {
+            pick -= w.max(0.0);
+            if pick <= 0.0 {
+                return self.idea(id);
+            }
+        }
+    }
+
+    /// Turn an idea into a plan.
+    pub fn idea(&mut self, id: &'static str) {
+        self.l.last_idea = id;
+        let me = self.l.body.pos;
+        let calm = self.s.settings.calm;
+        let spot = |g: &mut Game| {
+            if calm {
+                Vec2::new(g.w.random_spot(me).x, g.w.bottom(me))
+            } else {
+                g.w.random_spot(me)
+            }
+        };
+        let c = self.w.to_floor(self.w.cursor);
+        let r = |g: &mut Game, a: f32, z: f32| g.w.rng.range(a, z);
+        let plan: Vec<Do> = match id {
+            "wander" => {
+                let to = spot(self);
+                let sp = if self.w.rng.chance(0.3) { TROT } else { WALK };
+                // rarely the whole way in one go: he stops to smell things
+                let mid = me.lerp(to, 0.5);
+                let look = r(self, -0.7, 0.7);
+                vec![Do::Go(mid, sp, 0.2), Do::Be(if self.w.rng.chance(0.5) { rig::SNIFF } else { Pose { head_y: look, ..rig::STAND } }, 1.2), Do::Go(to, sp, 0.2), Do::Be(rig::STAND, 0.8)]
+            }
+            "sit" => {
+                let s = r(self, 6.0, 20.0);
+                vec![Do::Face(me + Vec2::new(r(self, -0.8, 0.8), 1.0)), Do::Be(rig::SIT, s)]
+            }
+            "lie" => {
+                let s = r(self, 12.0, 40.0);
+                vec![Do::Face(me + Vec2::new(r(self, -1.5, 1.5), 1.0)), Do::Be(rig::SIT, 0.6), Do::Be(rig::LIE, s), Do::Be(rig::HEAD_DOWN, s * 0.5), Do::Be(rig::SIT, 0.8)]
+            }
+            "nap" => {
+                let s = r(self, 90.0, 300.0) * if self.night() || self.quiet_now() { 4.0 } else { 1.0 };
+                let mut v = vec![];
+                let bed = self.w.having(Does::Bed).or_else(|| self.w.having(Does::Den));
+                if let Some(b) = bed {
+                    let p = self.at(b);
+                    v.extend([Do::GoThing(b, WALK, 0.6), Do::Go(p, WALK, 0.1)]);
+                } else if calm || self.w.rng.chance(0.6) {
+                    let to = Vec2::new(self.w.random_spot(me).x, self.w.bottom(me));
+                    v.push(Do::Go(to, WALK, 0.15));
+                }
+                // round and round before lying down, obviously
+                v.extend([Do::Spin(1.8), Do::Face(self.l.body.pos + Vec2::new(0.9, 0.8)), Do::Nap(s)]);
+                v
+            }
+            "chase" => vec![Do::Chase(r(self, 6.0, 12.0)), Do::Be(Pose { wag: 0.7, ..rig::STAND }, 0.8)],
+            "sniff" => {
+                let to = self.beside_cursor(0.42);
+                vec![Do::Go(to, WALK, 0.15), Do::Face(c), Do::Be(rig::SNIFF, 2.0), Do::Be(Pose { head_r: 0.35, ..rig::STAND }, 1.2)]
+            }
+            "toy" | "bring" => {
+                let Some(t) = self.pick_toy() else { return };
+                let mut v = vec![Do::GoThing(t, TROT, 0.38), Do::Take(t)];
+                if id == "bring" {
+                    v.push(Do::BringIt(0.0));
+                } else {
+                    let to = spot(self);
+                    let to = me.lerp(to, 0.4);
+                    if self.w.rng.chance(0.5) {
+                        v.push(Do::Kill(1.3));
+                    }
+                    v.extend([Do::Go(to, TROT, 0.2), Do::Be(Pose { jaw: 0.4, neck: 0.3, ..rig::LIE }, r(self, 4.0, 10.0)), Do::Drop]);
+                }
+                v
+            }
+            "zoom" => vec![Do::Be(rig::BOW, 0.7), Do::Zoom(r(self, 4.0, 8.0)), Do::Be(rig::LIE, 4.0)],
+            "dig" => {
+                let to = me.lerp(spot(self), 0.4);
+                vec![Do::Go(to, WALK, 0.2), Do::Be(rig::SNIFF, 1.4), Do::Dig(2.8), Do::Be(Pose { head_r: 0.3, ..rig::STAND }, 0.9)]
+            }
+            "scratch" => vec![Do::Be(rig::SIT, 0.5), Do::Scratch(r(self, 1.6, 3.0)), Do::Shake(0.6)],
+            "stretch" => vec![Do::Be(rig::STRETCH, 1.7), Do::Be(Pose { hip: 0.0, fwd: 0.06, head_p: -0.4, ..rig::STAND }, 0.8)],
+            "tail" => vec![Do::Spin(0.8), Do::Spin(0.65), Do::Spin(0.55), Do::Be(Pose { head_r: 0.5, ..rig::SIT }, 1.6)],
+            "love" => {
+                let to = self.beside_cursor(0.5);
+                vec![Do::Go(to, TROT, 0.25), Do::Face(c), Do::Be(Pose { wag: 0.8, head_p: -0.25, ..rig::SIT }, 3.5), Do::Be(rig::PAW, 1.6), Do::Be(Pose { wag: 0.5, ..rig::SIT }, 3.0)]
+            }
+            "hungry" => {
+                let to = self.beside_cursor(0.6);
+                vec![Do::Go(to, WALK, 0.3), Do::Face(c), Do::Be(Pose { head_p: -0.2, head_r: 0.3, lid: 0.25, ..rig::SIT }, 5.0), Do::Be(rig::BEG, 1.8), Do::Be(rig::SIT, 2.0)]
+            }
+            "hide" => {
+                self.want_windows = true;
+                vec![Do::Wait(0.15), Do::Hide(40.0)]
+            }
+            "bark" => vec![Do::Be(Pose { ear: 0.35, head_y: 0.5, ..rig::STAND }, 0.9), Do::Bark(2), Do::Be(Pose { head_r: 0.3, ..rig::STAND }, 1.0)],
+            "roll" => vec![Do::Be(rig::LIE, 0.7), Do::Roll(1.4), Do::Be(rig::BACK, 3.0), Do::Be(rig::LIE, 0.6), Do::Shake(0.7)],
+            "photo" => {
+                let side = if self.w.rng.chance(0.5) { 1.0 } else { -1.0 };
+                let px = self.w.to_screen(Vec3::new(me.x, 0.0, me.y));
+                let m = self.w.screen_at(px).1;
+                let edge = if side > 0.0 { m.right } else { m.left } as f32 / self.w.ppu;
+                let to = edge - side * r(self, 3.4, 5.5);
+                self.letgo();
+                let down = self.w.rng.range(m.top as f32 + 0.45 * (m.bottom - m.top) as f32, m.bottom as f32);
+                let z = self.w.clamp(Vec2::new(me.x, down / (self.w.ppu * cam().0)), 0.5, TALL).y;
+                vec![Do::Go(Vec2::new(me.x + side * 0.6, z), TROT, 0.4), Do::Leave(side, true), Do::Haul(side, to)]
+            }
+            "present" => {
+                let side = if self.w.rng.chance(0.5) { 1.0 } else { -1.0 };
+                self.letgo();
+                // something of his, or now and then something... found
+                let missing: Vec<&'static str> = catalog::of(Cat::Find).map(|i| i.id).filter(|i| !self.s.finds.contains(*i)).collect();
+                let boxed: Vec<&'static str> = catalog::of(Cat::Toy).filter(|i| self.s.has(i.id) > 0 && self.w.find(i.id).is_none() && !matches!(i.shape, catalog::Shape::Fixed(_))).map(|i| i.id).collect();
+                let what = if !missing.is_empty() && (boxed.is_empty() || self.w.rng.chance(0.45)) { missing[self.w.rng.below(missing.len())] } else if !boxed.is_empty() { boxed[self.w.rng.below(boxed.len())] } else { return };
+                vec![Do::Leave(side, false), Do::Bring(what, side)]
+            }
+            "hydrant" => {
+                let Some(t) = self.w.having(Does::Hydrant) else { return };
+                let p = self.at(t);
+                let by = self.w.clamp(p + Vec2::new(-0.36, 0.05), 0.3, TALL);
+                vec![Do::GoThing(t, WALK, 0.5), Do::Be(rig::SNIFF, 1.6), Do::Go(by, WALK, 0.08), Do::Face(by - Vec2::Y), Do::Be(rig::LEG_UP, 1.8), Do::Be(Pose { wag: 0.5, ..rig::STAND }, 0.5)]
+            }
+            "pool" => {
+                let Some(t) = self.w.having(Does::Pool) else { return };
+                let p = self.at(t);
+                let out = self.w.clamp(p + Vec2::new(0.9, 0.7), 0.4, TALL);
+                vec![Do::GoThing(t, TROT, 0.9), Do::Leap(p, 0.4, 0.5), Do::Splash, Do::Be(rig::BOW, 0.8), Do::Splash, Do::Be(Pose { wag: 0.9, tongue: 0.7, jaw: 0.3, ..rig::SIT }, 4.0), Do::Leap(out, 0.35, 0.5), Do::Shake(1.4)]
+            }
+            "leaves" => {
+                let Some(t) = self.w.having(Does::Leaves) else { return };
+                let p = self.at(t);
+                vec![Do::GoThing(t, TROT, 1.0), Do::Be(rig::BOW, 0.6), Do::Leap(p, 0.55, 0.6), Do::Leaves(t), Do::Roll(1.2), Do::Leaves(t), Do::Be(rig::BACK, 1.5), Do::Be(rig::LIE, 2.0), Do::Shake(0.8)]
+            }
+            "box" | "den" => {
+                let Some(t) = self.w.having(if id == "box" { Does::Boxy } else { Does::Den }) else { return };
+                let p = self.at(t);
+                let front = self.w.clamp(p + Vec2::Y * 0.8, 0.3, TALL);
+                let mut v = vec![Do::Go(front, WALK, 0.15)];
+                v.push(if id == "box" { Do::Leap(p, 0.45, 0.5) } else { Do::Go(p, WALK, 0.08) });
+                v.extend([Do::Face(p + Vec2::Y), Do::Be(if id == "box" { rig::SIT } else { rig::LIE }, r(self, 10.0, 25.0))]);
+                v.push(if id == "box" { Do::Leap(front, 0.45, 0.5) } else { Do::Go(front, WALK, 0.1) });
+                v
+            }
+            "obstacle" => {
+                let Some((t, d, p)) = self.w.things.iter().find(|t| matches!(t.kind.does, Does::Jump | Does::Tunnel)).map(|t| (t.id, t.kind.does, Vec2::new(t.pos.x, t.pos.z))) else { return };
+                let mut v = self.obstacle(t, d, p, TROT * 1.4);
+                v.push(Do::Be(rig::BOW, 0.8));
+                v
+            }
+            "sprinkler" => {
+                let Some(t) = self.w.having(Does::Sprinkler) else { return };
+                let p = self.at(t);
+                let a = r(self, 0.0, TAU);
+                let mut v = vec![];
+                for i in 0..5 {
+                    v.push(Do::Go(self.w.clamp(p + Vec2::from_angle(a + i as f32 * 2.2) * 0.7, 0.3, TALL), RUN * 0.8, 0.25));
+                }
+                v.extend([Do::Splash, Do::Be(Pose { jaw: 0.7, head_p: -0.3, ..rig::BOW }, 0.8), Do::Shake(1.2)]);
+                v
+            }
+            "butterfly" | "critter" => {
+                let want = |d: Does| if id == "butterfly" { d == Does::Flutter } else { matches!(d, Does::WindUp | Does::Drive) };
+                let Some(t) = self.w.things.iter().find(|t| want(t.kind.does) && (t.on > 0.0 || id == "butterfly")).map(|t| t.id) else { return };
+                let p = self.at(t);
+                let near = me.lerp(p, 0.8);
+                vec![Do::GoThing(t, RUN * 0.7, 0.8), Do::Pounce(p, 0.0), Do::GoThing(t, RUN * 0.7, 0.7), Do::Leap(near, 0.5, 0.5), Do::Be(Pose { head_r: 0.35, ..rig::SIT }, 1.0)]
+            }
+            "launcher" => {
+                let (Some(l), Some(b)) = (self.w.having(Does::Launch), self.w.find("tennis_ball")) else { return };
+                let by = self.w.clamp(self.at(l) + Vec2::new(0.42, 0.1), 0.3, TALL);
+                vec![Do::GoThing(b, TROT, 0.38), Do::Take(b), Do::Go(by, TROT, 0.12), Do::Drop, Do::Be(rig::BOW, 0.5), Do::Launch(l)]
+            }
+            _ => vec![Do::Be(rig::STAND, 1.0)],
+        };
+        self.l.t = 0.0;
+        self.l.todo.extend(plan);
+    }
+
+    fn pick_toy(&mut self) -> Option<u32> {
+        let mut best = None;
+        let c: Vec<(u32, f32)> = self.w.things.iter().filter(|t| t.kind.cat == Cat::Toy && t.hold == Hold::Free && !matches!(t.kind.shape, catalog::Shape::Fixed(_))).map(|t| (t.id, t.kind.joy + self.s.fond.get(t.kind.id).copied().unwrap_or(0.0).min(1.0))).collect();
+        for (id, s) in c {
+            let s = s * self.w.rng.range(0.5, 1.2);
+            if best.is_none_or(|(_, b)| s > b) {
+                best = Some((id, s));
+            }
+        }
+        best.map(|b| b.0)
+    }
+
+    /// First sight of you today, or after a while.
+    pub fn hello(&mut self, day: &str, seed: u64, away_hours: f32) {
+        let fresh = self.s.new_day(day, seed);
+        if fresh {
+            self.s.coins += 20;
+            self.s.bond = (self.s.bond + 0.01).min(1.0);
+            self.dirty = true;
+        }
+        let birthday = self.s.settings.birthday == Some((self.clock.1, self.clock.2));
+        if self.l.parked && !birthday {
+            return;
+        }
+        if fresh || away_hours > 4.0 {
+            let to = self.beside_cursor(0.6);
+            let mut v = vec![Do::Go(to, RUN, 0.3), Do::Spin(0.6), Do::Leap(to, 0.3, 0.45), Do::Hearts(5), Do::Bark(1), Do::Be(rig::BOW, 1.2)];
+            if away_hours > 72.0 {
+                v.extend([Do::Zoom(6.0), Do::Hearts(6)]);
+            }
+            self.up();
+            self.plan(v);
+            if fresh {
+                let at = self.l.head();
+                self.w.coins(at, 20);
+            }
+        }
+        if birthday && fresh {
+            self.s.wearing.insert("party_hat".into(), 8);
+            self.s.owned.entry("party_hat".into()).or_insert(1);
+            *self.s.owned.entry("birthday_cake".into()).or_insert(0) += 1;
+            self.tell("Happy birthday Levi!");
+        }
+    }
+
+    pub fn cancel_photo(&mut self) {
+        self.no_photos = true;
+    }
+    pub fn add_photo(&mut self, path: crate::photos::Src, tex: usize, size: Vec2) {
+        let long = 2.0 * self.w.ppu;
+        let k = long / size.x.max(size.y);
+        self.w.photos.push(Photo { path, tex, size: size * k, c: Vec2::splat(-9999.0), v: Vec2::ZERO, rot: 0.0, spin: 0.0, held: false, grab: Vec2::ZERO, resizing: false, hauled: true, pinned: false, age: 0.0, hover: false, seen: false, gone: false, sprite: None, dirty: true });
+        // never more than four about the place
+        while self.w.photos.iter().filter(|p| !p.pinned && !p.gone).count() > 4 {
+            if let Some(p) = self.w.photos.iter_mut().find(|p| !p.pinned && !p.gone) {
+                p.gone = true;
+            }
+        }
+    }
+
+    /// Pictures per second this moment deserves.
+    pub fn fps(&self) -> u32 {
+        let l = &self.l;
+        let fast = if self.s.settings.smooth { 60 } else { 30 };
+        if l.held || self.w.lively() || l.pet > 0.0 {
+            return fast;
+        }
+        if l.body.motion >= 1.0 {
+            return if l.body.vel.length() > 1.1 || l.body.y > 0.0 || l.body.shake > 0.0 { fast } else { 30 };
+        }
+        if l.body.motion > 0.0 {
+            return 30;
+        }
+        if l.asleep { 8 } else { 12 }
+    }
+
+    #[allow(dead_code)]
+    pub fn goals(&self) -> &[Goal] {
+        &self.s.goals
+    }
+}
+
+trait Xz {
+    fn xz_(self) -> Vec2;
+}
+impl Xz for Vec3 {
+    fn xz_(self) -> Vec2 {
+        Vec2::new(self.x, self.z)
+    }
+}
+#[allow(unused)]
+fn _keep(_: Quat) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::RECT;
+    fn game() -> Game {
+        let mut g = Game::new(Save::default(), 11, vec![(RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, RECT { left: 0, top: 0, right: 1920, bottom: 1032 })], 150.0);
+        g.s.settings.photos = false;
+        g.s.settings.presents = false;
+        g.w.cursor = Vec2::new(900.0, 500.0);
+        g
+    }
+    fn run(g: &mut Game, secs: f32) {
+        for _ in 0..(secs * 30.0) as usize {
+            g.update(1.0 / 30.0);
+            let p = g.l.body.pos;
+            assert!(p.is_finite() && g.l.body.solved.pos.iter().all(|p| p.is_finite()), "lost him doing {:?}", g.l.todo.front());
+        }
+    }
+    #[test]
+    fn every_idea_finishes_and_leaves_him_on_screen() {
+        for id in ["wander", "sit", "lie", "chase", "sniff", "toy", "bring", "zoom", "dig", "scratch", "stretch", "tail", "love", "hungry", "hide", "bark", "roll", "present", "hydrant", "pool", "leaves", "box", "den", "obstacle", "sprinkler", "butterfly", "critter", "launcher"] {
+            let mut g = game();
+            for i in catalog::ITEMS {
+                g.s.owned.insert(i.id.into(), 1);
+            }
+            for i in ["tennis_ball", "fire_hydrant", "kiddie_pool", "leaf_pile", "cardboard_box", "crate_den", "agility_jump", "sprinkler", "butterfly", "windup_mouse", "ball_launcher"] {
+                assert!(g.take_out(i, false).is_some(), "{i}");
+            }
+            run(&mut g, 2.0);
+            for t in &mut g.w.things {
+                if matches!(t.kind.does, Does::Sprinkler | Does::WindUp) {
+                    t.on = 5.0;
+                }
+            }
+            g.clear();
+            g.letgo();
+            g.idea(id);
+            assert!(!g.l.todo.is_empty(), "{id} came to nothing");
+            let mut t = 0.0;
+            while !g.l.todo.is_empty() && t < 80.0 && g.l.last_idea == id {
+                run(&mut g, 0.5);
+                t += 0.5;
+            }
+            assert!(t < 80.0, "{id} never ends: {:?}", g.l.todo.front());
+            let p = g.w.to_screen(Vec3::new(g.l.body.pos.x, 0.0, g.l.body.pos.y));
+            assert!(p.x > -20.0 && p.x < 1940.0 && p.y > 0.0 && p.y < 1100.0, "{id} left him at {p}");
+        }
+    }
+    #[test]
+    fn sit_means_sit() {
+        let mut g = game();
+        g.take_out("tennis_ball", false);
+        g.click();
+        run(&mut g, 2.0);
+        let at = g.l.body.pos;
+        let b = g.w.find("tennis_ball").unwrap();
+        g.w.kick(b, Vec3::new(-5.0, 3.0, -3.0), Vec3::ZERO);
+        g.photo_in = 0.0;
+        g.present_in = 0.0;
+        for i in 0..40 {
+            g.w.cursor = Vec2::new(300.0 + i as f32 * 20.0, 300.0);
+            g.cursor_idle = 0.0;
+            run(&mut g, 1.0);
+        }
+        assert!(g.l.parked && g.l.body.pos.distance(at) < 0.01, "he got up");
+        g.click();
+        assert!(!g.l.parked);
+    }
+    #[test]
+    fn a_thrown_ball_comes_back_and_pays() {
+        let mut g = game();
+        let b = g.take_out("tennis_ball", false).unwrap();
+        run(&mut g, 1.5);
+        g.clear();
+        g.w.kick(b, Vec3::new(4.0, 3.0, -4.0), Vec3::ZERO);
+        let mut t = 0;
+        while g.s.stats.get(&Stat::Fetch).is_none() && t < 60 {
+            run(&mut g, 0.5);
+            t += 1;
+        }
+        assert!(t < 60, "never brought it back: {:?}", g.l.todo);
+        assert!(g.s.coins >= 52);
+    }
+    #[test]
+    fn dropping_him_at_the_bottom_parks_him() {
+        let mut g = game();
+        g.pick_up();
+        g.w.cursor = Vec2::new(1500.0, 1000.0);
+        run(&mut g, 1.0);
+        g.put_down(None);
+        run(&mut g, 2.0);
+        let p = g.w.to_screen(Vec3::new(g.l.body.pos.x, 0.0, g.l.body.pos.y));
+        assert!(g.l.parked && p.y > 990.0 && p.y < 1032.0, "{p}");
+    }
+    #[test]
+    fn all_of_him_stays_below_the_top_edge() {
+        let mut g = game();
+        g.take_out("tennis_ball", false);
+        for i in 0..240 {
+            // tease him along the very top
+            g.w.cursor = Vec2::new(960.0 + 900.0 * (i as f32 * 0.21).sin(), 4.0);
+            g.cursor_idle = 0.0;
+            if i % 40 == 0 {
+                g.clear();
+                g.idea(["chase", "zoom", "love", "wander", "roll", "tail"][i / 40]);
+            }
+            if i % 23 == 0 {
+                let b = g.w.find("tennis_ball").unwrap();
+                g.w.kick(b, Vec3::new(1.0, 5.0, -9.0), Vec3::ZERO);
+            }
+            for _ in 0..15 {
+                g.update(1.0 / 60.0);
+                let b = &g.l.body;
+                let top = (0..crate::rig::N).map(|j| g.w.to_screen(b.joint(j)).y).fold(f32::MAX, f32::min);
+                assert!(top > 0.0, "part of him is at {top} doing {:?}", g.l.todo.front());
+            }
+        }
+    }
+    #[test]
+    fn his_eyes_and_body_follow_a_toy_in_your_hand() {
+        for parked in [false, true] {
+            let mut g = game();
+            let id = g.take_out("tennis_ball", true).unwrap();
+            if parked {
+                g.click();
+            }
+            for i in 0..60 * 12 {
+                let a = i as f32 / 60.0 * 0.7;
+                g.w.cursor = Vec2::new(960.0 + 420.0 * a.sin(), 600.0 + 220.0 * a.cos());
+                g.update(1.0 / 60.0);
+                if i > 180 {
+                    let t = g.w.get(id).unwrap();
+                    let to = yaw_to(g.l.body.pos, Vec2::new(t.pos.x, t.pos.z));
+                    let look = g.l.body.yaw + g.l.body.pose.head_y;
+                    assert!(parked || wrap(to - look).abs() < 0.75, "looking {} away at {i}, {:?}", wrap(to - look), g.l.todo.front());
+                    assert!(parked || g.l.body.pos.distance(Vec2::new(t.pos.x, t.pos.z)) < 1.8);
+                }
+            }
+            assert_eq!(g.l.parked, parked);
+            g.w.throw(id);
+            for _ in 0..30 {
+                g.update(1.0 / 60.0);
+            }
+            assert!(parked || !matches!(g.l.todo.front(), Some(Do::Tempt(_))));
+        }
+    }
+    #[test]
+    fn food_gets_eaten_and_fills_him() {
+        let mut g = game();
+        g.s.needs.food = 0.2;
+        g.take_out("kibble", false).unwrap();
+        run(&mut g, 14.0);
+        assert!(g.s.needs.food > 0.7, "food {}, doing {:?}", g.s.needs.food, g.l.todo.front());
+        assert_eq!(g.s.has("kibble"), 2);
+    }
+    #[test]
+    fn a_long_day_stays_sane() {
+        let mut g = game();
+        for i in ["old_soccer_ball", "tennis_ball"] {
+            g.take_out(i, false);
+        }
+        for _ in 0..40 {
+            run(&mut g, 60.0);
+            g.cursor_idle = 100.0;
+        }
+        assert!(g.w.things.len() <= 12 && g.w.puffs.len() < 20);
+    }
+}
