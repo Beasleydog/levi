@@ -472,7 +472,9 @@ impl Game {
             }
             Cmd::PhotoMode => self.snap = true,
             Cmd::Quit => {}
-            Cmd::Dev(d) => self.dev(&d),
+            // checks only, never on a real save
+            Cmd::Dev(d) if std::env::var_os("LEVI_DATA").is_some() => self.dev(&d),
+            Cmd::Dev(_) => {}
         }
     }
 

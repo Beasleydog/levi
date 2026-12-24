@@ -434,6 +434,9 @@ mod motion_tests {
                 for i in 0..5 { worst[i]=worst[i].max(peak[i]); }
             }
             println!("worst {hz} {worst:.6?}");
+            // joint: step, change of step; carried toy: the same; planted paws: slip
+            let limit = if hz == 60 { [0.20, 0.12, 0.12, 0.04, 0.005] } else { [0.42, 0.27, 0.24, 0.10, 0.005] };
+            assert!((0..5).all(|i| worst[i] < limit[i]), "something snapped at {hz} Hz: {worst:?}");
         }
     }
 
