@@ -554,7 +554,7 @@ rib = lambda p, n: (.004 * math.cos(p[2] * 190), 1 - .10 * math.cos(p[2] * 190))
 W_ = []
 W_.append(('sweater', shell(torso + fronts, .028, lambda x, y, z: -.20 < z < .37 and y < .752 - .55*max(0,z-.077) and y > .30 and not (z < -.0 and y < .43), bump=rib,
     trim=lambda x, y, z: '#fff6e6' if (.03 < z < .065) or y < .325 or z < -.18 else None)))
-W_.append(('raincoat', shell(torso, .035, lambda x, y, z: -.38 < z < .27 and y < .765 - .63*max(0,z-.074) and y > .474 - .019 * math.cos(x * 9) + .054 * smooth(.075,.146,abs(x)), col='#ffffff', mat=(0, 170, 0, 255),
+W_.append(('raincoat', shell(torso + fronts, .035, lambda x, y, z: -.38 < z < .39 and y < .765 - .55*max(0,z-.074) and y > (.34 if z > .12 else .474 - .019 * math.cos(x * 9) + .054 * smooth(.075,.146,abs(x))), col='#ffffff', mat=(0, 170, 0, 255),
     trim=lambda x, y, z: '#e8eef2' if abs(x) < .012 and y > .6 else None)))
 def cape():
     n, m = 13, 13; v = []; c = []
@@ -581,8 +581,11 @@ bow = [slab([(0, -.012), (s * .075, -.045), (s * .085, 0), (s * .075, .045), (0,
 W_.append(('bow_tie', on(join(tube(nk, .012, '#ffffff', TINT, 8, True, 0), *bow, ball(.02, '#dddddd', TINT, 12).move(0, .590, .408)), 'neck')))
 def hat(p): return on(p, 'head')
 lens = [(-.053, .024), (-.044, -.020), (-.015, -.034), (.028, -.032), (.053, .0), (.052, .026)]
+lens = [(x*1.18, y*1.3) for x, y in lens]
 glasses = [slab([(s*x,y) for x,y in lens[::s]], .016, '#1c2436', (0,245,0,0), .2)
-           .rot(y=s*8).move(s*.078,.842,.480) for s,L in SIDES]
+           .rot(y=s*8).move(s*.082,.842,.486) for s,L in SIDES]
+glasses += [tube([(s*x,y,.006) for x,y in lens], .0075, '#ffffff', (0,160,0,255), 8, True)
+            .rot(y=s*8).move(s*.082,.842,.486) for s,L in SIDES]
 W_.append(('sunglasses', hat(join(*glasses,
     box(.260, .013, .018, '#ffffff', (0, 160, 0, 255), .3).move(0, .869, .487),
     *[tube([(s*.127,.869,.487), (s*.164,.864,.40), (s*.186,.859,.30)], .007,

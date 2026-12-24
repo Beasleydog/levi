@@ -7,7 +7,7 @@ use crate::render::{cam, Renderer, Scene};
 use crate::save::{self, Cmd, Save, Stat};
 use crate::world::World;
 use crate::{app, photos, rig, win};
-use eframe::egui::{self, *};
+use eframe::egui::*;
 use glam::{Mat4, Vec2 as V2, Vec3 as V3};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver};
@@ -111,16 +111,16 @@ fn style(ctx: &Context) {
         v.window_fill = CARD;
         v.override_text_color = Some(INK);
         v.selection.bg_fill = Color32::from_rgb(120, 186, 212);
-        v.selection.stroke = Stroke::new(1.0, TAG);
+        v.selection.stroke = Stroke::new(1.0_f32, TAG);
         v.extreme_bg_color = Color32::from_rgb(236, 229, 216);
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
             w.corner_radius = CornerRadius::same(7);
-            w.bg_stroke = Stroke::new(1.0, LINE);
+            w.bg_stroke = Stroke::new(1.0_f32, LINE);
         }
         v.widgets.inactive.weak_bg_fill = CARD;
         v.widgets.inactive.bg_fill = Color32::from_rgb(222, 212, 194);
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(243, 236, 222);
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, TAN);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, TAN);
         v.widgets.active.weak_bg_fill = Color32::from_rgb(235, 225, 205);
         s.spacing.item_spacing = vec2(10.0, 10.0);
         s.spacing.button_padding = vec2(13.0, 7.0);
@@ -141,7 +141,7 @@ fn soft(s: impl Into<String>) -> RichText {
     RichText::new(s).color(SOFT)
 }
 fn card() -> Frame {
-    Frame::new().fill(CARD).corner_radius(14).stroke(Stroke::new(1.0, LINE)).inner_margin(16)
+    Frame::new().fill(CARD).corner_radius(14).stroke(Stroke::new(1.0_f32, LINE)).inner_margin(16)
 }
 /// A label in a column of its own, lined up on the left (or right).
 fn column(ui: &mut Ui, w: f32, text: RichText, right: bool) {
@@ -267,7 +267,7 @@ fn switch(ui: &mut Ui, on: &mut bool, title: &str, what: &str) {
     let (r, q) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::click());
     let t = ui.ctx().animate_bool(q.id, *on);
     let p = ui.painter();
-    p.rect(r, 14, CARD, Stroke::new(1.0, if q.hovered() { TAN } else { LINE }), StrokeKind::Inside);
+    p.rect(r, 14, CARD, Stroke::new(1.0_f32, if q.hovered() { TAN } else { LINE }), StrokeKind::Inside);
     p.text(r.left_center() + vec2(16.0, -10.0), Align2::LEFT_CENTER, title, FontId::new(15.5, FontFamily::Name("bold".into())), INK);
     p.text(r.left_center() + vec2(16.0, 11.0), Align2::LEFT_CENTER, what, FontId::proportional(13.0), SOFT);
     let k = Rect::from_center_size(r.right_center() - vec2(42.0, 0.0), vec2(46.0, 26.0));
@@ -325,10 +325,10 @@ impl House {
                 for k in 0..i {
                     let rad = 10.0 + 7.5 * k as f32;
                     let pts: Vec<Pos2> = (-6..=6).map(|a| c + vec2(6.0, 0.0) + Vec2::angled(a as f32 * 0.13) * rad).collect();
-                    p.add(Shape::line(pts, Stroke::new(2.6, ink)));
+                    p.add(Shape::line(pts, Stroke::new(2.6_f32, ink)));
                 }
                 if i == 0 {
-                    p.line_segment([c + vec2(-17.0, -17.0), c + vec2(15.0, 17.0)], Stroke::new(3.0, ink));
+                    p.line_segment([c + vec2(-17.0, -17.0), c + vec2(15.0, 17.0)], Stroke::new(3.0_f32, ink));
                 }
                 p.text(pos2(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), if on { INK } else { SOFT });
                 if q.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -505,7 +505,7 @@ impl House {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for i in row {
-                    Frame::new().fill(CARD).corner_radius(14).stroke(Stroke::new(1.0, LINE)).inner_margin(12).show(ui, |ui| {
+                    Frame::new().fill(CARD).corner_radius(14).stroke(Stroke::new(1.0_f32, LINE)).inner_margin(12).show(ui, |ui| {
                         ui.set_width(w - 26.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 5.0;
@@ -604,7 +604,7 @@ impl House {
                 for i in catalog::of(Cat::Wear) {
                     let own = self.s.has(i.id) > 0;
                     let on = self.s.wearing.get(i.id).copied();
-                    let resp = card().inner_margin(10).stroke(Stroke::new(if on.is_some() { 1.5 } else { 1.0 }, if on.is_some() { TAG } else { LINE })).show(ui, |ui| {
+                    let resp = card().inner_margin(10).stroke(Stroke::new(if on.is_some() { 1.5 } else { 1.0 } as f32, if on.is_some() { TAG } else { LINE })).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             self.picture(ui, i.id, 54.0, true);
@@ -633,9 +633,9 @@ impl House {
                                         for (k, (name, c)) in catalog::COLOURS.iter().enumerate() {
                                             let (r, q) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
                                             let col = Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8);
-                                            ui.painter().circle(r.center(), 7.5, col, Stroke::new(1.0, Color32::from_black_alpha(40)));
+                                            ui.painter().circle(r.center(), 7.5, col, Stroke::new(1.0_f32, Color32::from_black_alpha(40)));
                                             if on == Some(k) {
-                                                ui.painter().circle_stroke(r.center(), 9.0, Stroke::new(1.8, INK));
+                                                ui.painter().circle_stroke(r.center(), 9.0, Stroke::new(1.8_f32, INK));
                                             }
                                             if q.on_hover_text(*name).clicked() {
                                                 self.ask(Cmd::Wear(i.id.into(), k));
@@ -713,7 +713,7 @@ impl House {
                 ui.horizontal_top(|ui| {
                     for i in row {
                         let got = self.s.finds.contains(i.id);
-                        Frame::new().fill(CARD).corner_radius(12).stroke(Stroke::new(1.0, LINE)).inner_margin(10).show(ui, |ui| {
+                        Frame::new().fill(CARD).corner_radius(12).stroke(Stroke::new(1.0_f32, LINE)).inner_margin(10).show(ui, |ui| {
                             ui.allocate_ui_with_layout(vec2(w - 22.0, 96.0), Layout::top_down(Align::Center), |ui| {
                                 ui.set_width(w - 22.0);
                                 ui.spacing_mut().item_spacing.y = 4.0;

@@ -1,6 +1,6 @@
 # sh art/run_app.sh start|stop|send '<json>'|shot name [w h]  -- dev copy with its own data
 export LEVI_DATA="$(cygpath -w "$PWD/art/out/run")" LEVI_PHOTOS="$(cygpath -w "$PWD/art/out/run/photos")"
-L=target/fast/Levi.exe
+L=${LEVI_EXE:-target/fast/Levi.exe}
 case $1 in
  start) ($L > art/out/run/log.txt 2>&1; echo "exit $?" >> art/out/run/log.txt) & ;;
  stop) $L --quit ;;
