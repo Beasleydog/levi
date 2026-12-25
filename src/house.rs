@@ -1155,7 +1155,7 @@ impl House {
         }
         if let (Some((i, true)), true) = (self.hand(), new & app::OVER == 0) {
             // it was over the box, and now it isn't in your hand: it went in
-            if new & (app::OVER - 1) == 0 {
+            if new & (app::OVER - 1) == 0 && new >> 11 != self.link >> 11 {
                 self.moved.insert(i.id, (false, Instant::now()));
                 self.fly.insert(i.id, self.hand_at);
             }

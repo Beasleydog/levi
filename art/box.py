@@ -31,10 +31,10 @@ try:
     dev('clear'); dev('mouse old_soccer_ball 0 0 0'); time.sleep(.1); dev('mouse old_soccer_ball 0 0 1'); time.sleep(.35); hand(560,260,1,.5); time.sleep(.9); shot('over'); hand(560,260,0); time.sleep(.15); shot('in'); time.sleep(.5)
     ok('dropped it back in','old_soccer_ball' not in outs(),outs())
     pull(303,227); hand(340,260,1,.2); time.sleep(.4); drop(340,260); ok('changed my mind: straight back in',not outs(),outs())
-    pull(849,226); hand(1250,300,1,.25); time.sleep(.22); drop(1330,250); ok('flung the frisbee out','frisbee' in outs(),outs())
-    # click its empty place to call it back; click again to pop it out
     def click(x,y): hand(x,y,0); post(0x200,x,y); time.sleep(.12); post(0x201,x,y,1); post(0x202,x,y); time.sleep(.5)
-    click(849,226); ok('click its place: comes home','frisbee' not in outs(),outs()); click(849,226); ok('click it: pops out','frisbee' in outs(),outs()); shot('click')
+    for k in range(4):    # flicked out fast from inside the box, then called straight home
+        pull(849,226); hand(1100+k*60,300,1,.12); time.sleep(.10+k*.02); drop(1200+k*50,260); a=outs(); click(849,226); b=outs(); ok('flicked out, then called home','frisbee' in a and 'frisbee' not in b,(a,b))
+    click(849,226); ok('click it: pops out','frisbee' in outs(),outs()); shot('click')
     n=st()['owned']['cheese']; pull(445,622); hand(700,630,1,.2); time.sleep(.4); drop(700,630); ok('a treat put back is still there',st()['owned']['cheese']==n,(n,st()['owned']['cheese']))
     pull(445,622); hand(1250,650,1,.4); time.sleep(.8); drop(1250,650); time.sleep(.5); ok('a treat taken out is gone from the shelf',st()['owned'].get('cheese',0)==n-1); time.sleep(6); shot('treat')
     click(920,35); time.sleep(.6); ok('tidy up',not outs(),outs())

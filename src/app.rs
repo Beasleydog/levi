@@ -789,8 +789,10 @@ impl App {
             self.g.s.last_seen = now_unix();
             self.g.note();
             let _ = self.g.s.store();
-            // the House reads it again when this number moves
-            LINK.fetch_add(OVER * 2, Ordering::Relaxed);
+            // the House reads it again when this number moves. An empty hand is news at the same
+            // moment, which is how it tells something put in the box from something thrown
+            let keep = if self.down.is_none() { !(OVER * 2 - 1) } else { !0 };
+            LINK.store((LINK.load(Ordering::Relaxed) & keep).wrapping_add(OVER * 2), Ordering::Relaxed);
         }
     }
 
