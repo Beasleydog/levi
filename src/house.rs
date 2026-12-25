@@ -82,6 +82,7 @@ pub fn run() {
     let opts = eframe::NativeOptions { viewport: view, wgpu_options: gpu, ..Default::default() };
     let _ = eframe::run_native("Levi's House", opts, Box::new(move |cc| {
         style(&cc.egui_ctx);
+        win::at_home();
         Ok(Box::new(House::new(tab)))
     }));
 }

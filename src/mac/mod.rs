@@ -507,12 +507,15 @@ pub fn scale_at(_: i32, _: i32) -> f32 {
 pub fn fullscreen() -> Option<RECT> {
     let tall = tall();
     let all = look(ON_SCREEN, 0);
-    let front = all.iter().find(|s| s.layer == 0)?.r;
+    let me = std::process::id() as i64;
     // room at the top for the camera on newer MacBooks; a big ordinary window has the menu bar above it
     let spare = (40.0 * unit()) as i32;
     all_screens().iter().map(|s| turn(s.frame(), tall)).find(|m| {
         let bar = all.iter().any(|s| s.layer == 24 && s.r.left == m.left && s.r.top == m.top && s.r.right == m.right);
-        front.left <= m.left && front.right >= m.right && front.bottom >= m.bottom && (front.top <= m.top || (front.top <= m.top + spare && !bar))
+        // a full-screen app is several windows, its toolbar in front; games float theirs over everything
+        all.iter().filter(|s| (s.layer == 0 || s.layer >= 1000) && s.pid != me).map(|s| s.r).any(|w| {
+            w.left <= m.left && w.right >= m.right && w.bottom >= m.bottom && (w.top <= m.top || (w.top <= m.top + spare && !bar))
+        })
     })
 }
 
@@ -635,6 +638,14 @@ pub fn open_house() {
 }
 pub fn open(path: &std::path::Path) {
     let _ = std::process::Command::new("/usr/bin/open").arg(path).spawn();
+}
+
+/// The House is an ordinary app while it's open: in the Dock, with a menu, in front.
+pub fn at_home() {
+    let app = app();
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
 }
 
 /// Start with the Mac: a small note in the user's own LaunchAgents folder.

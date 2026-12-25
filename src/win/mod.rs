@@ -335,6 +335,8 @@ pub fn windows() -> Vec<(isize, RECT)> {
         .collect()
 }
 
+/// Only Macs need telling that the House is an ordinary app.
+pub fn at_home() {}
 /// Something he has to tell you before he can even start.
 pub fn alert(title: &str, text: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), MB_ICONINFORMATION) };
