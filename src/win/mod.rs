@@ -1,9 +1,16 @@
 //! The Windows side: the see-through overlay, the little window that catches clicks on him,
 //! the tray icon, menus, and looking at where other windows are.
 
+pub mod gpu;
+pub mod pics;
+pub mod speaker;
+
+use crate::app::Ev;
+use crate::pretend;
 use crate::save::Cmd;
 use std::cell::RefCell;
 use windows::core::{w, HSTRING, PCWSTR};
+pub use windows::Win32::Foundation::RECT;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -25,27 +32,11 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_PICKED: u32 = WM_APP + 2;
 const COPY_CMD: usize = 0x1E71;
 
-#[derive(Debug)]
-pub enum Ev {
-    Press,
-    Release,
-    Double,
-    Right,
-    Wheel(i32),
-    Tray(u32),
-    Picked(usize),
-    Hotkey,
-    Displays,
-    Taskbar,
-    Cmd(Cmd),
-    Quit,
-}
-
 thread_local! {
     static QUEUE: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) };
     static TASKBAR: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 }
-fn push(e: Ev) {
+pub fn push(e: Ev) {
     QUEUE.with(|q| q.borrow_mut().push(e));
 }
 pub fn events() -> Vec<Ev> {
@@ -64,7 +55,11 @@ pub fn events() -> Vec<Ev> {
 
 unsafe extern "system" fn control_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
-        WM_TRAY => push(Ev::Tray(lp.0 as u32 & 0xFFFF)),
+        WM_TRAY => match lp.0 as u32 & 0xFFFF {
+            WM_LBUTTONUP => push(Ev::House),
+            WM_RBUTTONUP | WM_CONTEXTMENU => push(Ev::Menu),
+            _ => {}
+        },
         WM_PICKED => push(Ev::Picked(wp.0)),
         WM_HOTKEY => push(Ev::Hotkey),
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => push(Ev::Displays),
@@ -342,6 +337,15 @@ pub fn ledge(x: f32, y: f32, reach: f32) -> Option<(isize, f32, f32)> {
     None
 }
 
+/// Something he has to tell you before he can even start.
+pub fn alert(title: &str, text: &str) {
+    unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), MB_ICONINFORMATION) };
+}
+/// Other systems need tidying up after every turn of the loop.
+pub fn pool<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
 /// (monitor, work area) for each screen.
 pub fn screens() -> Vec<(RECT, RECT)> {
     unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
@@ -402,31 +406,9 @@ pub fn locked() -> bool {
     }
 }
 
-/// A pretend mouse for checks, so they never touch the real one: from, to, since, seconds.
-pub struct Fake {
-    pub path: ((f32, f32), (f32, f32)),
-    pub since: std::time::Instant,
-    pub secs: f32,
-    pub down: bool,
-}
-pub static FAKE: std::sync::Mutex<Option<Fake>> = std::sync::Mutex::new(None);
-/// Slide the pretend mouse somewhere, holding the button on the way if `down`.
-pub fn fake(to: (f32, f32), secs: f32, down: bool) {
-    let c = cursor();
-    let mut f = FAKE.lock().unwrap();
-    let from = f.as_ref().map_or(to, |_| (c.0 as f32, c.1 as f32));
-    let was = f.as_ref().is_some_and(|f| f.down);
-    *f = Some(Fake { path: (from, to), since: std::time::Instant::now(), secs, down });
-    if was != down {
-        push(if down { Ev::Press } else { Ev::Release });
-    }
-}
-
 pub fn cursor() -> (i32, i32) {
-    if let Some(f) = &*FAKE.lock().unwrap() {
-        let k = (f.since.elapsed().as_secs_f32() / f.secs.max(0.001)).min(1.0);
-        let (a, b) = f.path;
-        return ((a.0 + (b.0 - a.0) * k) as i32, (a.1 + (b.1 - a.1) * k) as i32);
+    if let Some(p) = pretend::at() {
+        return p;
     }
     let mut p = POINT::default();
     unsafe {
@@ -436,8 +418,8 @@ pub fn cursor() -> (i32, i32) {
 }
 /// Is the main mouse button held (whichever hand it's set up for)?
 pub fn button_down() -> bool {
-    if let Some(f) = &*FAKE.lock().unwrap() {
-        return f.down;
+    if let Some(d) = pretend::down() {
+        return d;
     }
     unsafe {
         let k = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
@@ -445,8 +427,7 @@ pub fn button_down() -> bool {
     }
 }
 pub fn set_cursor(x: i32, y: i32) {
-    if let Some(f) = &mut *FAKE.lock().unwrap() {
-        f.path = ((x as f32, y as f32), (x as f32, y as f32));
+    if pretend::warp(x, y) {
         return;
     }
     unsafe {
@@ -470,7 +451,8 @@ pub fn clock() -> (f32, u32, u32, String) {
 // ---- talking to the running copy ------------------------------------------------------------------
 
 pub struct Only(#[allow(dead_code)] HANDLE);
-pub fn only_one(name: PCWSTR) -> Option<Only> {
+pub fn only_one() -> Option<Only> {
+    let name = w!("Local\\LeviScreen.Overlay");
     unsafe {
         SetLastError(WIN32_ERROR(0));
         let m = CreateMutexW(None, false, name).ok()?;
@@ -527,5 +509,26 @@ pub fn autostart(on: bool) {
             let _ = RegDeleteValueW(k, w!("LeviScreen"));
         }
         let _ = RegCloseKey(k);
+    }
+}
+
+/// Sleeps until it's time, or until something happens.
+pub struct Timer(HANDLE);
+impl Timer {
+    pub fn new() -> Timer {
+        Timer(unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).unwrap_or_default() })
+    }
+    pub fn wait(&self, d: std::time::Duration) {
+        if d.is_zero() {
+            return;
+        }
+        unsafe {
+            let due = -((d.as_nanos() / 100) as i64).max(1);
+            if !self.0.is_invalid() && SetWaitableTimer(self.0, &due, 0, None, None, false).is_ok() {
+                MsgWaitForMultipleObjectsEx(Some(&[self.0]), 3000, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            } else {
+                MsgWaitForMultipleObjectsEx(None, d.as_millis().max(1) as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+        }
     }
 }

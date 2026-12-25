@@ -1,7 +1,7 @@
 //! Pictures and numbers for checking the work: `Levi --shot out.bmp [what]`.
 use crate::{body::Body, render::*, rig};
 use glam::{Mat4, Vec2, Vec3};
-use windows::Win32::Foundation::RECT;
+use crate::win::RECT;
 
 pub fn save_bmp(path: &str, w: u32, h: u32, px: &[u8]) {
     let mut o = vec![0u8; 54];

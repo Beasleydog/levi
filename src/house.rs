@@ -12,7 +12,7 @@ use glam::{Mat4, Vec2 as V2, Vec3 as V3};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant, SystemTime};
-use windows::Win32::Foundation::RECT;
+use crate::win::RECT;
 
 // the colours come from his collar and tag
 const BG: Color32 = Color32::from_rgb(247, 243, 235);
@@ -76,7 +76,7 @@ pub fn run() {
     }
     let mut gpu = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(n) = &mut gpu.wgpu_setup {
-        n.instance_descriptor.backends = wgpu::Backends::DX12;
+        n.instance_descriptor.backends = if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::METAL };
         n.power_preference = wgpu::PowerPreference::LowPower;
     }
     let opts = eframe::NativeOptions { viewport: view, wgpu_options: gpu, ..Default::default() };

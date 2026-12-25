@@ -136,7 +136,7 @@ pub struct Game {
     /// the app fills these in when he asks
     pub want_photo: bool,
     pub want_windows: bool,
-    pub windows: Vec<(isize, windows::Win32::Foundation::RECT)>,
+    pub windows: Vec<(isize, crate::win::RECT)>,
     pub photo_in: f32,
     pub present_in: f32,
     pub no_photos: bool,
@@ -168,7 +168,7 @@ impl Levi {
 }
 
 impl Game {
-    pub fn new(s: Save, seed: u64, screens: Vec<(windows::Win32::Foundation::RECT, windows::Win32::Foundation::RECT)>, ppu: f32) -> Game {
+    pub fn new(s: Save, seed: u64, screens: Vec<(crate::win::RECT, crate::win::RECT)>, ppu: f32) -> Game {
         let mut w = World::new(seed);
         w.screens = screens;
         w.ppu = ppu;
@@ -506,7 +506,7 @@ impl Game {
                     None if f[0] == "levi" => self.w.to_screen(self.l.body.joint(b::SPINE)),
                     None => self.w.find(f[0]).and_then(|i| self.w.get(i)).map_or(self.w.cursor, |t| self.w.to_screen(t.pos)),
                 };
-                crate::win::fake((at.x, at.y), n(2).unwrap_or(0.0), n(3) == Some(1.0));
+                crate::pretend::slide((at.x, at.y), n(2).unwrap_or(0.0), n(3) == Some(1.0));
             }
             "present" => self.present_in = 0.0,
             "throw" => {
@@ -2581,7 +2581,7 @@ fn _keep(_: Quat) {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::RECT;
+    use crate::win::RECT;
     fn game() -> Game {
         let mut g = Game::new(Save::default(), 11, vec![(RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, RECT { left: 0, top: 0, right: 1920, bottom: 1032 })], 150.0);
         g.s.settings.photos = false;

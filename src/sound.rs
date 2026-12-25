@@ -3,10 +3,10 @@
 //! real thing: put bark.wav in the album before building. One quiet thread does the playing and
 //! sleeps the rest of the time; the sound device is only open while something's playing.
 
+use crate::win::speaker::Voice;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
 use std::time::{Duration, Instant};
-use windows::Win32::Media::Audio::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Snd {
@@ -113,12 +113,6 @@ impl Player {
     }
 }
 
-struct Voice {
-    out: HWAVEOUT,
-    hdr: Box<WAVEHDR>,
-    _pcm: Vec<i16>,
-}
-
 fn run(rx: std::sync::mpsc::Receiver<(Snd, f32)>) {
     let mut voices: Vec<Voice> = vec![];
     let mut n = 0u32;
@@ -127,13 +121,13 @@ fn run(rx: std::sync::mpsc::Receiver<(Snd, f32)>) {
         let next = if voices.is_empty() { rx.recv().ok() } else { match rx.recv_timeout(Duration::from_millis(60)) {
             Ok(v) => Some(v),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                sweep(&mut voices);
+                voices.retain_mut(|v| !v.done());
                 continue;
             }
             Err(_) => None,
         } };
         let Some((s, vol)) = next else { return };
-        sweep(&mut voices);
+        voices.retain_mut(|v| !v.done());
         if voices.len() >= 6 {
             continue;
         }
@@ -148,32 +142,8 @@ fn run(rx: std::sync::mpsc::Receiver<(Snd, f32)>) {
         let rate = (rate as f32 * (1.0 + wander * ((n as f32 * 0.618).fract() * 2.0 - 1.0))) as u32;
         let vol = vol * if real.is_some() && s == Snd::Bark { 0.8 } else { mix };
         let pcm: Vec<i16> = wave.iter().map(|x| ((x * vol).clamp(-1.0, 1.0) * 32000.0) as i16).collect();
-        unsafe {
-            let f = WAVEFORMATEX { wFormatTag: 1, nChannels: 1, nSamplesPerSec: rate, nAvgBytesPerSec: rate * 2, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
-            let mut out = HWAVEOUT::default();
-            if waveOutOpen(Some(&mut out), WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL) != 0 {
-                continue;
-            }
-            let mut hdr = Box::new(WAVEHDR { lpData: windows::core::PSTR(pcm.as_ptr() as *mut u8), dwBufferLength: (pcm.len() * 2) as u32, ..Default::default() });
-            let size = std::mem::size_of::<WAVEHDR>() as u32;
-            waveOutPrepareHeader(out, &mut *hdr, size);
-            waveOutWrite(out, &mut *hdr, size);
-            voices.push(Voice { out, hdr, _pcm: pcm });
-        }
+        voices.extend(Voice::play(rate, pcm));
     }
-}
-
-fn sweep(v: &mut Vec<Voice>) {
-    v.retain_mut(|v| {
-        let done = unsafe { std::ptr::read_volatile(std::ptr::addr_of!(v.hdr.dwFlags)) } & WHDR_DONE != 0;
-        if done {
-            unsafe {
-                waveOutUnprepareHeader(v.out, &mut *v.hdr, std::mem::size_of::<WAVEHDR>() as u32);
-                waveOutClose(v.out);
-            }
-        }
-        !done
-    });
 }
 
 /// bark.wav, if there is one: 8 or 16 bit PCM, up to two seconds.

@@ -7,7 +7,12 @@ mod photos;
 mod sound;
 mod catalog;
 mod save;
+#[cfg(windows)]
 mod win;
+#[cfg(target_os = "macos")]
+#[path = "mac/mod.rs"]
+mod win;
+mod pretend;
 mod world;
 mod dev;
 mod render;
@@ -34,11 +39,10 @@ fn main() {
     }
     if photos::DEV && has("--bake").is_some() {
         let r = photos::bake(&photos::folder(), &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/album.pack"));
-        let t = windows::core::HSTRING::from(match r {
+        win::alert("Levi's album", &match r {
             Ok(n) => format!("{n} photos baked into the album. Build the app again to ship them."),
             Err(e) => format!("The album wasn't changed.\n\n{e}"),
         });
-        unsafe { windows::Win32::UI::WindowsAndMessaging::MessageBoxW(None, &t, windows::core::w!("Levi's album"), Default::default()) };
         return;
     }
     if has("--house").is_some() {

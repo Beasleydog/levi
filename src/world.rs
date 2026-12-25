@@ -8,7 +8,7 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 use rapier3d::prelude as r;
 use rapier3d::prelude::{nalgebra as na, RigidBodyHandle};
 use std::f32::consts::TAU;
-use windows::Win32::Foundation::RECT;
+use crate::win::RECT;
 
 pub const G: f32 = 11.0;
 /// Room he needs above his paws so no part of him goes off the top: ears, mop and wagging tail.

@@ -3,18 +3,34 @@
 use crate::brain::{Do, Game};
 use crate::catalog::{self, Cat, Does};
 use crate::photos;
-use crate::render::{cam, Draw, Quad, Renderer, Scene, Sprite, Stage, Q};
+use crate::render::{cam, Draw, Quad, Renderer, Scene, Result, Sprite, Stage, Q};
 use crate::rig::b;
 use crate::save::{self, Cmd, Save};
 use crate::sound::{Player, Snd};
-use crate::win::{self, Ev, Windows};
+use crate::win::{self, Windows, RECT};
 use crate::world::{Hold, World};
 use glam::{Mat4, Vec2, Vec3};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{HANDLE, RECT};
-use windows::Win32::System::Threading::*;
-use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Things that happen to him from outside.
+#[derive(Debug)]
+pub enum Ev {
+    Press,
+    Release,
+    Double,
+    Right,
+    Wheel(i32),
+    /// the paw by the clock: the House, or the quick menu
+    House,
+    Menu,
+    Picked(usize),
+    Hotkey,
+    Displays,
+    Taskbar,
+    Cmd(Cmd),
+    Quit,
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum On {
@@ -82,7 +98,7 @@ fn now_unix() -> u64 {
 }
 
 pub fn run() {
-    let Some(_only) = win::only_one(windows::core::w!("Local\\LeviScreen.Overlay")) else {
+    let Some(_only) = win::only_one() else {
         // already here: call him over instead
         win::send(&Cmd::Come);
         return;
@@ -90,19 +106,17 @@ pub fn run() {
     let mut app = match App::new() {
         Ok(a) => a,
         Err(e) => {
-            let t = windows::core::HSTRING::from(format!("Levi couldn't get onto the screen.\n\n{e}"));
-            unsafe { MessageBoxW(None, &t, windows::core::w!("Levi"), MB_ICONERROR) };
-            return;
+            return win::alert("Levi", &format!("Levi couldn't get onto the screen.\n\n{e}"));
         }
     };
     app.run();
 }
 
 impl App {
-    fn new() -> windows::core::Result<App> {
+    fn new() -> Result<App> {
         let wins = Windows::new()?;
         let r = Renderer::new()?;
-        let stage = Stage::new(&r, wins.overlay)?;
+        let stage = Stage::new(&r, &wins)?;
         let s = Save::load();
         let screens = win::screens();
         let ppu = s.settings.size * win::scale_at(0, 0);
@@ -126,7 +140,7 @@ impl App {
     }
 
     fn run(&mut self) {
-        let timer = unsafe { CreateWaitableTimerExW(None, windows::core::PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).unwrap_or_default() };
+        let timer = win::Timer::new();
         let mut last = Instant::now();
         let mut next = Instant::now();
         loop {
@@ -145,7 +159,7 @@ impl App {
                 let step = Duration::from_secs_f32(1.0 / fps.max(0.4));
                 next = if next + step > now { next + step } else { now + step };
             }
-            wait(timer, next.saturating_duration_since(Instant::now()));
+            timer.wait(next.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -483,11 +497,8 @@ impl App {
             },
             Ev::Right => self.menu(self.over),
             Ev::Wheel(_) => {}
-            Ev::Tray(m) => match m {
-                WM_LBUTTONUP => win::open_house(),
-                WM_RBUTTONUP | WM_CONTEXTMENU => self.menu(None),
-                _ => {}
-            },
+            Ev::House => win::open_house(),
+            Ev::Menu => self.menu(None),
             Ev::Picked(id) => return self.picked(id),
             Ev::Hotkey => {
                 self.unhide();
@@ -727,7 +738,7 @@ impl App {
     /// The graphics driver restarted: build it all again.
     fn rebuild(&mut self) {
         let Ok(r) = Renderer::new() else { return };
-        let Ok(s) = Stage::new(&r, self.wins.overlay) else { return };
+        let Ok(s) = Stage::new(&r, &self.wins) else { return };
         self.r = r;
         self.stage = s;
         self.levi = None;
@@ -771,7 +782,7 @@ impl App {
         RECT { left: lo.x.floor() as i32, top: lo.y.floor() as i32, right: hi.x.ceil() as i32, bottom: hi.y.ceil() as i32 }
     }
 
-    fn draw(&mut self) -> windows::core::Result<()> {
+    fn draw(&mut self) -> Result<()> {
         let o = self.wins.origin;
         let at = |r: &RECT| (r.left - o.0, r.top - o.1);
         let ppu = self.g.w.ppu;
@@ -998,19 +1009,6 @@ fn open_photo(p: &photos::Src) {
     }
 }
 
-fn wait(timer: HANDLE, d: Duration) {
-    if d.is_zero() {
-        return;
-    }
-    unsafe {
-        let due = -((d.as_nanos() / 100) as i64).max(1);
-        if !timer.is_invalid() && SetWaitableTimer(timer, &due, 0, None, None, false).is_ok() {
-            MsgWaitForMultipleObjectsEx(Some(&[timer]), 3000, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        } else {
-            MsgWaitForMultipleObjectsEx(None, d.as_millis().max(1) as u32, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        }
-    }
-}
 #[allow(unused)]
 fn _keep(_: Do) {
     let _ = save::path();
