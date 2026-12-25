@@ -21,7 +21,6 @@ struct Paw {
     duration: f32,
     height: f32,
     stance: f32,
-    swinging: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -108,7 +107,7 @@ impl Body {
         let mut s = Body {
             leap_phase: None, hind_load: 0.0, last_turn: 0.0,
             rig, pos, y: 0.0, vy: 0.0, yaw: 0.5, vel: Vec2::ZERO, pose: rig::STAND, rate: [0.0; POSE_LEN], target: rig::STAND, stiff: 9.0,
-            paws: [Paw { at: Vec2::ZERO, from: Vec2::ZERO, air: None, lift: 0.0, land: Vec2::ZERO, duration: 0.2, height: 0.0, stance: 0.0, swinging: false }; 4],
+            paws: [Paw { at: Vec2::ZERO, from: Vec2::ZERO, air: None, lift: 0.0, land: Vec2::ZERO, duration: 0.2, height: 0.0, stance: 0.0 }; 4],
             phase: 0.0, turn_speed: 0.0, steering: 0.0, stride_weight: 0.0, breath_phase: 0.0, accents: [0.0; 5], landing: Default::default(), gait: 0.0, ears: Default::default(), tail: Default::default(), tag: Default::default(), last_head: Vec3::ZERO, last_head_v: Vec3::ZERO,
             wag_phase: 0.0, time: 0.0, blink: 0.0, next_blink: 2.0, eye: Vec2::ZERO, breath_hz: 0.35, shake: 0.0, shake_head: 0.0, paddle: 0.0, chew: 0.0, pant: 0.0, step_sound: false, solved, motion: 1.0,
         };
@@ -139,7 +138,7 @@ impl Body {
     pub fn replant(&mut self) {
         for i in 0..4 {
             let at = self.to_world(self.want(i));
-            self.paws[i] = Paw { at, from: at, air: None, lift: 0.0, land: Vec2::ZERO, duration: 0.2, height: 0.0, stance: 0.0, swinging: false };
+            self.paws[i] = Paw { at, from: at, air: None, lift: 0.0, land: Vec2::ZERO, duration: 0.2, height: 0.0, stance: 0.0 };
         }
     }
 
@@ -240,9 +239,9 @@ impl Body {
         let trot = self.gait.min(1.0);
         let run = (self.gait-1.0).max(0.0);
         // Touchdowns in cycles from left hind. Lateral walk, diagonal trot,
-        // then a split hind pair followed by a leading forefoot and suspension.
+        // then a gallop: hind, hind, fore, fore, evenly spread. Closer pairs look like a bunny hop.
         let duty = 0.64 - 0.16*trot - 0.23*run;
-        let contacts = [0.24+0.26*trot-0.055*run, 0.74+0.26*trot-0.39*run, 0.0, 0.50-0.36*run];
+        let contacts = [0.24+0.26*trot-0.03*run, 0.74+0.26*trot-0.27*run, 0.0, 0.50-0.25*run];
         let frequency = (0.95 + drive*0.84).min(3.18);
         if going { self.phase = (self.phase + frequency * dt).fract(); }
         let airborne = ease(self.y / 0.25).max(self.pose.free);
@@ -251,19 +250,20 @@ impl Body {
             let home = self.to_world(want);
             let phase = (self.phase - contact).rem_euclid(1.0);
             let swing = going && phase >= duty;
+            // a leg that missed its cue still goes, if there's time, and lands on the beat
+            let cue = swing && phase < duty + 0.45*(1.0-duty);
             let other = self.paws[i ^ 1].air.is_some();
             let paw = &mut self.paws[i];
             let error = home.distance(paw.at);
             let missed = error > 0.225 && paw.stance > 0.07;
             let shuffle = !going && error > 0.026 && !other && airborne < 0.05;
-            if paw.air.is_none() && (shuffle || going && (missed || swing && !paw.swinging && paw.stance > 0.045)) {
+            if paw.air.is_none() && (shuffle || going && (missed || cue && paw.stance > 0.045)) {
                 paw.from = paw.at;
-                paw.duration = if going { ((1.0-duty)/frequency).clamp(0.15,0.275) } else { 0.18 + error.min(0.2)*0.32 };
+                paw.duration = if going { ((1.0-phase)/frequency).clamp(0.13,0.275) } else { 0.18 + error.min(0.2)*0.32 };
                 paw.height = if going { 0.042+0.032*trot+0.052*run } else { (error*0.35).clamp(0.018,0.052) };
                 paw.air = Some(0.0);
                 paw.land = home;
             }
-            paw.swinging = swing;
             if let Some(t) = paw.air {
                 let u = (t + dt/paw.duration).min(1.0);
                 let ahead = if going { (paw.duration*(1.0-u)+0.46*duty/frequency).min(0.34) } else { 0.0 };
@@ -303,13 +303,14 @@ impl Body {
         let a = self.phase * TAU;
         let g = self.stride_weight;
         let support = (2.0*a - 1.25).sin() * g * (1.0-run);
-        let bound = (a - 0.7).sin() * run * g;
-        p.hip += self.landing.p.y + 0.047*bound - g*0.022 - support*0.014;
-        p.chest += self.landing.p.x - 0.042*bound - g*0.027 - (2.0*a-1.65+2.6*(1.0-trot)).sin()*g*(1.0-run)*0.015;
-        p.arch += (a-0.6).cos()*0.28*run*g;
+        // Hips ride up while the forelegs carry him, chest while the hind legs do.
+        let bound = (a - 2.4).sin() * run * g;
+        p.hip += self.landing.p.y + 0.030*bound - g*0.022 - support*0.014;
+        p.chest += self.landing.p.x - 0.028*bound - g*0.027 - (2.0*a-1.65+2.6*(1.0-trot)).sin()*g*(1.0-run)*0.015;
+        p.arch += (a-0.2).cos()*0.19*run*g;
         p.bend += 0.09*g*a.sin()*(1.0-run) + 0.031*self.turn_speed;
         p.roll += 0.046*g*(a+0.55).sin() - self.turn_speed*speed.min(2.0)*0.009;
-        p.head_p += 0.032*support - bound*0.065;
+        p.head_p += 0.032*support - bound*0.045;
         p.neck += 0.13*run*g;
         p.tail -= 0.15*g;
         let idle = (1.0-g)*(1.0-p.free)*(1.0-p.lid);

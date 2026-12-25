@@ -326,6 +326,23 @@ pub fn shot(path: &str, what: &str) {
                 sheet.paste(1400, row as u32 * 250, 200, 250, &px);
             }
         }
+        // one stride in fifteen pictures, for a looping film: gait@3.6
+        w if w.starts_with("gait@") => {
+            let sp: f32 = w[5..].parse().unwrap();
+            let mut b = Body::new(Vec2::ZERO);
+            b.yaw = 1.2;
+            b.vel = b.dir() * sp;
+            for _ in 0..480 {
+                b.step(1.0 / 240.0);
+            }
+            for i in 0..15 {
+                let px = render(&mut r, &b, 170.0, 260, 240, &collar);
+                sheet.paste(i % 3 * 262, i / 3 * 200, 260, 199, &px[..260 * 199 * 4]);
+                for _ in 0..10 {
+                    b.step(1.0 / (0.95 + sp * 0.84).min(3.18) / 150.0);
+                }
+            }
+        }
         "gait" => {
             for (row, sp) in [crate::body::WALK, crate::body::TROT, crate::body::RUN].iter().enumerate() {
                 let mut b = Body::new(Vec2::ZERO);
@@ -337,8 +354,9 @@ pub fn shot(path: &str, what: &str) {
                 for i in 0..8 {
                     let px = render(&mut r, &b, 180.0, 200, 230, &collar);
                     sheet.paste(i * 200, row as u32 * 250, 200, 230, &px);
-                    for _ in 0..4 {
-                        b.step(1.0 / 60.0);
+                    // eight pictures to one stride
+                    for _ in 0..(30.0 / (0.95 + sp * 0.84).min(3.18)).round() as i32 {
+                        b.step(1.0 / 240.0);
                     }
                 }
             }
@@ -665,6 +683,27 @@ mod motion_tests {
                         if !previous[i] { order.push((i,frame)); }
                     }
                     previous[i]=planted;
+                }
+            }
+            // whatever he was doing before, each paw keeps its own beat: nobody lands together at a run
+            if speed==RUN {
+                for from in [0.0,0.4,WALK,1.2,TROT,2.6] {
+                    let mut bd=Body::new(Vec2::ZERO);
+                    let mut last=[0.0f32;4];
+                    let mut was=[true;4];
+                    for frame in 0..900 {
+                        let t=frame as f32/120.0;
+                        bd.vel=bd.dir()*if t<1.3 {from} else {(from+(t-1.3)*9.0).min(RUN)};
+                        bd.step(1.0/120.0);
+                        for i in 0..4 { let now=bd.planted(i); if now && !was[i] {last[i]=t;} was[i]=now; }
+                        if t>3.0 && (0..4).all(|i| was[i]==bd.planted(i)) {
+                            let cycle=1.0/3.18;
+                            for i in 0..4 { for j in 0..i {
+                                let gap=((last[i]-last[j])/cycle).rem_euclid(1.0);
+                                assert!(gap.min(1.0-gap)>0.14 || (last[i]-last[j]).abs()>cycle,"paws {j} and {i} land together after {from}: {gap}");
+                            }}
+                        }
+                    }
                 }
             }
             println!("gait {speed} {:?} {:?}",count.map(|n| n as f32/420.0),&order[..order.len().min(16)]);
