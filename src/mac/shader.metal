@@ -5,14 +5,20 @@ struct Frame { float4x4 vp; float4 view; float4 info; };   // info.x = pixels pe
 struct Obj { float4x4 model; float4 tint; float4 opt; };   // opt: skinned, shells, alpha, wet
 
 struct VI { float3 p [[attribute(0)]]; float4 n [[attribute(1)]]; float4 c [[attribute(2)]]; float4 m [[attribute(3)]]; uint4 b [[attribute(4)]]; float4 w [[attribute(5)]]; };
-struct VO { float4 pos [[position]]; float3 n; float4 c; float4 m; float3 rest; float h; };
+struct VO { float4 pos [[position]]; float3 n; float4 c; float4 m; float3 rest; float h; float3 at; };
 
 vertex VO vs(VI i [[stage_in]], uint shell [[instance_id]], constant Frame& fr [[buffer(1)]], constant Obj& ob [[buffer(2)]], constant float4* bones [[buffer(3)]]) {
     VO o; float3 n = i.n.xyz; float3 p = i.p;
     float h = ob.opt.y > 0 ? shell / ob.opt.y : 0;
     float3 rn = normalize(n);
-    // long where it's long, still short round the eyes and nose; pressed flat under clothes (ob.tint.w: 1 body, 2 paws, 4 head)
-    float fur = i.m.x * (.030 + .044 * i.m.x);
+    // how long it's grown just here: 0 shaved, 1 fresh from the groomer, 2 fluffy, 3 a proper mop. Long where it's
+    // long, still short round the eyes and nose; pressed flat under clothes (ob.tint.w: 1 body, 2 paws, 4 head)
+    float l = i.c.w * 3, more = max(0., l - 1), lock = step(.95, i.n.w), hairy = mix(i.m.x, .55, lock);
+    float mop = smoothstep(.70, .90, i.p.y) * smoothstep(.05, .20, i.p.z);
+    float3 wob = sin(i.p * 58 + 1.8 * sin(i.p.zxy * 37));
+    float fur = hairy * (.030 + .044 * hairy) * min(l, 1.) + hairy * more * (.040 + .046 * mop) * (1 + .13 * (wob.x + wob.y + wob.z));
+    float curls = smoothstep(.05, .75, l);
+    p -= rn * i.n.w * .06 * (1 - curls) * (1 - lock);          // shave off the curls and he's a good deal thinner
     float press = ob.tint.w, coat = fmod(press, 2.), hat = step(3.5, press), shoes = step(1.5, press - 4. * hat);
     if (coat > .5 && i.p.y > .30 && i.p.y < .78 && i.p.z > -.40 && i.p.z < .40) { fur = min(fur, .010); p -= rn * .017; }
     if (shoes > .5) fur = min(fur, .008 + .30 * max(0., i.p.y - .12));
@@ -20,9 +26,13 @@ vertex VO vs(VI i [[stage_in]], uint shell [[instance_id]], constant Frame& fr [
     // shorter where his tag and bandana hang, and trimmed above the eyes so he looks out from under it kindly
     float bib = length((i.p - float3(0, .565, .36)) * float3(1, .8, 1));
     fur = min(fur, .015 + .26 * max(0., bib - .10));
+    float lips = length((i.p - float3(0, .735, .53)) * float3(.85, 1, 1));
+    fur = min(fur, .012 + .40 * max(0., lips - .072));
+    // what he's wearing presses down the hair it touches: hair.rs works out how much
+    fur = min(fur, .16 * (1 - i.m.z * step(.02, i.m.x)));
     float brow = length(float3(abs(i.p.x), i.p.y, i.p.z) - float3(.072, .872, .415));
-    fur = min(fur, .010 + .26 * max(0., brow - .035));
-    p += rn * h * fur;
+    fur = min(fur, .008 + (.26 + .16 * more) * max(0., brow - .035 - .013 * min(more, 1.)));
+    p += rn * (h + lock * .55 * step(.001, more)) * fur;
     if (ob.opt.x > 0) {
         float3 q = float3(0), qn = float3(0);
         for (int k = 0; k < 4; k++) {
@@ -32,12 +42,12 @@ vertex VO vs(VI i [[stage_in]], uint shell [[instance_id]], constant Frame& fr [
             qn += w * float3(dot(bones[b].xyz, n), dot(bones[b + 1].xyz, n), dot(bones[b + 2].xyz, n));
         }
         p = q; n = qn;
-        p.y -= h * h * fur * .32;     // hair hangs a little
+        p.y -= h * h * fur * (.32 + .12 * more);     // hair hangs a little
     }
     float4 wp = ob.model * float4(p, 1);
     o.pos = fr.vp * wp;
     o.n = float3x3(ob.model[0].xyz, ob.model[1].xyz, ob.model[2].xyz) * n;
-    o.c = i.c; o.m = i.m; o.rest = i.p; o.h = h;
+    o.c = i.c; o.m = i.m; o.m.z *= 1 - step(.02, i.m.x); o.rest = i.p; o.h = h; o.at = i.p + rn * h * fur; o.c.w = lock > .5 ? -1 - l : l;
     return o;
 }
 
@@ -46,17 +56,30 @@ static float3 hash3(float3 p) {
     return fract((p.xxy + p.yxx) * p.zyx);
 }
 static float3 lin(float3 c) { return c * c; }
+// ringlets: threads winding through the air where two rippling sheets cross. Nought down the middle of one
+static float ringlet(float3 p) {
+    float3 g = p * 104 + 1.5 * sin(p.yzx * 43 + 1.0) + .8 * sin(p.zxy * 91);
+    float2 w = float2(dot(sin(g), cos(g.yzx)), dot(sin(g.zxy * .87 + 2.1), cos(g * .87 + .7)));
+    return dot(w, w);
+}
 
 fragment float4 ps(VO i [[stage_in]], constant Frame& fr [[buffer(1)]], constant Obj& ob [[buffer(2)]]) {
     float3 n = normalize(i.n), v = fr.view.xyz;
     if (dot(n, v) < 0) n = -n;
     float3 col = lin(i.c.rgb);
     col *= mix(float3(1, 1, 1), lin(ob.tint.rgb), i.m.w);
+    float l = i.c.w < -.5 ? -1 - i.c.w : i.c.w, furry = smoothstep(.05, .16, i.m.x);
+    if (i.c.w < -.5 && l < .55) discard_fragment();      // loose locks go with the first real cut
+    // clipped right down there's skin, and stubble
+    float bare = furry * (1 - smoothstep(.10, .62, l));
+    col = mix(col, float3(.112, .084, .088) * (.80 + .35 * hash3(floor(i.rest * 210)).x), bare * .92);
+    col = mix(col, min(col, float3(.10, .10, .11)), saturate(l - 1) * furry * .7);
     float strand = 1;
     if (i.h > 0) {
         if (i.m.x < .05) discard_fragment();
         // hair by hair: a jittered dot in each little cell, winding round as it climbs.
         // Neighbours lean together into curls, and some curls stick out further than others
+        float grown = saturate(l - 1);
         float3 t = floor(i.rest * 23 + .35 * sin(i.rest.yzx * 61)), k = hash3(t + 17.0);
         float3 q = i.rest * 78;
         float a = i.h * 3.6 + k.x * 6.28;
@@ -64,21 +87,34 @@ fragment float4 ps(VO i [[stage_in]], constant Frame& fr [[buffer(1)]], constant
         float3 c = floor(q), f = q - c, r = hash3(c + 91.0);
         float d = length(f - (.35 + .3 * r));
         float reach = (.55 + .45 * k.y) * (.6 + .4 * r.x);
-        if (i.h > reach || d > .68 * (1 - pow(i.h / reach, 2.) * .6)) discard_fragment();
+        bool gone = i.h > reach || d > .68 * (1 - pow(i.h / reach, 2.) * .6);
         strand = .55 + .75 * i.h + .35 * (r.y - .5);
-    } else if (i.m.x > .5 && ob.opt.y > 0) strand = .55;      // dark roots between the hairs
+        if (grown > 0) {
+            float e = ringlet(i.at), room = mix(2.6, .42, pow(i.h, .8));
+            gone = grown > .35 + .3 * r.z ? e > room : gone;
+            float curl = 1 - saturate(e / room);
+            if (!gone) {
+                // each one's round, and catches the light like it
+                float3 b = float3(ringlet(i.at + float3(.002, 0, 0)), ringlet(i.at + float3(0, .002, 0)), ringlet(i.at + float3(0, 0, .002))) - e;
+                n = normalize(n + 1.15 * grown * b / (length(b) + .05));
+            }
+            strand = mix(strand, (.30 + .85 * i.h) * (.45 + .95 * curl) + .16 * (r.y - .5), grown);
+        }
+        if (gone) discard_fragment();
+    } else if (i.m.x > .5 && ob.opt.y > 0) strand = mix(1., .55, saturate(l * 1.4));      // dark roots between the hairs
     col *= strand;
     float gloss = max(i.m.y, ob.opt.w * .75);
     float3 L = normalize(float3(-.45, .85, .55)), F = normalize(float3(.8, .25, .5));
     float nl = saturate(dot(n, L) * .6 + .4);
     float3 amb = mix(float3(.30, .29, .30), float3(.62, .66, .74), n.y * .5 + .5);
+    float rim = 1 - .55 * saturate(l - 1) * furry;
     float3 lit = col * (amb * .85 + nl * nl * float3(1.30, 1.22, 1.10) + saturate(dot(n, F)) * float3(.16, .19, .26));
     float3 H = normalize(L + v); float nh = saturate(dot(n, H));
     float fres = pow(1 - saturate(dot(n, v)), 3.);
     float pw = mix(8., 160., gloss * gloss);
     lit += pow(nh, pw) * gloss * mix(.10, 1.1, gloss * gloss) * float3(1, .98, .94);
     float dark = 1 - saturate(dot(col, float3(.4, .5, .1)) * 5);
-    lit += fres * float3(.50, .60, .80) * (.10 + .30 * dark + .35 * gloss * gloss) * (.45 + .55 * saturate(n.y + .4)); // rim, so black fur reads on black
+    lit += rim * fres * float3(.50, .60, .80) * (.10 + .30 * dark + .35 * gloss * gloss) * (.45 + .55 * saturate(n.y + .4)); // rim, so black fur reads on black
     lit += col * i.m.z * 1.6;
     lit = sqrt(saturate(lit));
     float al = ob.opt.z;

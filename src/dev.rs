@@ -93,6 +93,67 @@ pub fn shot(path: &str, what: &str) {
         b
     };
     match what {
+        // every picture of him on the download page, twice the size: see art/site.py
+        "site" => {
+            use rig::*;
+            // a touch shorter than on the desktop, so his face reads this close up
+            r.hair(&vec![138; r.lib().points()]);
+            let tan = ("collar", [1.0f32; 3]);
+            let mut snap = |name: &str, p: Pose, yaw: f32, ppu: f32, w: i32, h: i32, down: f32, wear: &[(&'static str, [f32; 3])], item: Option<&'static str>| {
+                let b = settle(Pose { wag: 0.0, ..p }, yaw);
+                let head = b.joint(b::HEAD);
+                let (sp, cp) = cam();
+                let (cx, cy) = (head.x * ppu, (head.z * sp - (head.y - down) * cp) * ppu);
+                let rect = RECT { left: cx as i32 - w / 2, top: cy as i32 - h / 2, right: cx as i32 - w / 2 + w, bottom: cy as i32 - h / 2 + h };
+                let mut s = levi_scene(&b, wear, 72);
+                if let Some(i) = item {
+                    let (at, turn) = b.mouth();
+                    s.draws.push(Draw::new(i, Mat4::from_rotation_translation(glam::Quat::from_rotation_y(yaw) * turn * glam::Quat::from_rotation_x(0.2), at - Vec3::Y * if i == "old_soccer_ball" { 0.045 } else { 0.012 })));
+                }
+                r.draw(rect, ppu, &s, &b.solved.skin).unwrap();
+                std::fs::write(format!("{path}/{name}.png"), crate::photos::png(w as u32, h as u32, &r.read(w as u32, h as u32))).unwrap();
+            };
+            let face = Pose { jaw: 0.42, tongue: 0.55, lid: 0.0, head_p: -0.16, ..SIT };
+            let big = 2480.0;
+            for row in 0..3 {
+                for col in 0..7 {
+                    let (y, p) = ((col as f32 - 3.0) * 0.26, (row as f32 - 1.0) * 0.26);
+                    snap(&format!("look-{row}{col}"), Pose { head_y: y * 0.9, head_p: face.head_p + p, ..face }, y * 0.12, big, 1920, 1610, 0.0, &[], None);
+                }
+            }
+            snap("blink", Pose { lid: 1.0, ..face }, 0.0, big, 1920, 1610, 0.0, &[], None);
+            snap("boop", Pose { lid: 1.0, jaw: 0.6, tongue: 0.8, head_p: -0.24, ..face }, 0.0, big, 1920, 1610, 0.0, &[], None);
+            snap("ball", Pose { jaw: 0.55, tongue: 0.0, ..face }, 0.0, big, 1920, 1610, 0.0, &[], Some("tennis_ball"));
+            snap("ballhappy", Pose { jaw: 0.55, tongue: 0.0, lid: 0.9, head_p: -0.26, ..face }, 0.0, big, 1920, 1610, 0.0, &[], Some("tennis_ball"));
+            snap("end", Pose { jaw: 0.6, tongue: 0.8, head_p: -0.36, ..face }, 0.0, 2300.0, 1720, 1500, 0.02, &[], None);
+            snap("fetch", Pose { jaw: 0.6, head_p: -0.12, head_r: 0.10, ..SIT }, 0.35, 2100.0, 1640, 1640, 0.10, &[tan], Some("old_soccer_ball"));
+            snap("thief", Pose { jaw: 0.10, head_y: 0.45, head_p: -0.02, ..SIT }, 0.15, 1950.0, 1420, 1640, 0.10, &[tan], None);
+            snap("finds", Pose { jaw: 0.35, head_r: -0.24, head_p: -0.14, ..SIT }, -0.1, 1950.0, 1460, 1640, 0.10, &[tan], Some("find_newspaper"));
+            snap("nap", Pose { lid: 1.0, head_p: 0.30, neck: 0.35, ..LIE }, 0.30, 1350.0, 2000, 1600, 0.0, &[tan], None);
+            for (n, m, c) in [("plain", "collar", 9), ("sunglasses", "sunglasses", 1), ("santa_hat", "santa_hat", 1), ("party_hat", "party_hat", 1), ("antlers", "antlers", 1), ("bow_tie", "bow_tie", 1), ("bandana", "bandana", 1)] {
+                let tint = crate::catalog::COLOURS.get(c).map_or([1.0; 3], |c| c.1);
+                let wear: Vec<_> = if n == "bandana" || n == "bow_tie" { vec![(m, tint)] } else if n == "plain" { vec![tan] } else { vec![tan, (m, tint)] };
+                snap(&format!("wear-{n}"), Pose { jaw: 0.35, tongue: 0.5, head_p: -0.10, ..SIT }, 0.35, 1450.0, 1360, 1450, -0.04, &wear, None);
+            }
+            // and one trip to the salon that went wrong
+            drop(snap);
+            let hair: Vec<u8> = r.lib().bytes("levi").unwrap().0.chunks_exact(32).map(|b| {
+                let f = |k: usize| f32::from_le_bytes(b[k * 4..k * 4 + 4].try_into().unwrap());
+                let p = Vec3::new(f(0), f(1), f(2));
+                let near = |x: f32, y: f32, z: f32, r: f32| p.distance(Vec3::new(x, y, z)) < r;
+                let slip = near(-0.10, 0.60, 0.02, 0.10) || near(-0.10, 0.58, -0.12, 0.09) || near(-0.06, 0.97, 0.36, 0.06) || near(-0.04, 1.0, 0.30, 0.055) || (p.z < -0.36 && p.y > 0.60 && p.y < 0.76);
+                if slip { 0 } else { 170 }
+            }).collect();
+            r.hair(&hair);
+            let b = settle(Pose { head_y: 0.30, head_p: 0.05, tail: 0.5, ..STAND }, 0.85);
+            let k = 1500.0;
+            let (sp, cp) = cam();
+            let _ = sp;
+            let cy = (-0.56 * cp * k) as i32;
+            r.draw(RECT { left: -1000, right: 1000, top: cy - 900, bottom: cy + 900 }, k, &levi_scene(&b, &[tan], 72), &b.solved.skin).unwrap();
+            std::fs::write(format!("{path}/cut.png"), crate::photos::png(2000, 1800, &r.read(2000, 1800))).unwrap();
+            return;
+        }
         "look" => {
             for (i, yaw) in [0.0f32, 0.7, 1.57, 2.6, 0.35, -0.7].iter().enumerate() {
                 let px = render(&mut r, &settle(rig::STAND, *yaw), 430.0, 530, 500, &collar);

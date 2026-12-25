@@ -10,6 +10,10 @@ use crate::{app, photos, rig, win};
 use eframe::egui::*;
 use glam::{Mat4, Vec2 as V2, Vec3 as V3};
 use std::collections::HashMap;
+
+#[path = "salon.rs"]
+mod salon;
+
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant, SystemTime};
 use crate::win::RECT;
@@ -29,11 +33,12 @@ enum Tab {
     Levi,
     Toys,
     Closet,
+    Salon,
     Shop,
     Album,
     Settings,
 }
-const TABS: [(Tab, &str); 6] = [(Tab::Levi, "Levi"), (Tab::Toys, "Toy box"), (Tab::Closet, "Closet"), (Tab::Shop, "Shop"), (Tab::Album, "Album"), (Tab::Settings, "Settings")];
+const TABS: [(Tab, &str); 7] = [(Tab::Levi, "Levi"), (Tab::Toys, "Toy box"), (Tab::Closet, "Closet"), (Tab::Salon, "Salon"), (Tab::Shop, "Shop"), (Tab::Album, "Album"), (Tab::Settings, "Settings")];
 
 struct House {
     tab: Tab,
@@ -74,6 +79,10 @@ struct House {
     /// going to or from your hand: where the hand was
     fly: HashMap<&'static str, Pos2>,
     hand_at: Pos2,
+    salon: Option<salon::Salon>,
+    /// how his hair was when we last looked
+    combed: Instant,
+    len: Vec<u8>,
 }
 
 const SKY: Color32 = Color32::from_rgb(214, 233, 241);
@@ -254,12 +263,12 @@ pub fn thumb(r: &mut Renderer, i: &'static Item) -> Option<ColorImage> {
         let tint = catalog::COLOURS[catalog::dye(i.id).unwrap_or(1)].1;
         app::levi_draws(&b, &[(i.mesh, tint)], 12, 0.0, &mut s);
         let (ppu, c, k) = match place {
-            "body" => (215.0, V3::new(0.0, 0.52, 0.0), 128.0),
-            "back" => (215.0, V3::new(0.0, 0.62, 0.0), 128.0),
+            "body" => (195.0, V3::new(0.0, 0.52, 0.0), 128.0),
+            "back" => (195.0, V3::new(0.0, 0.62, 0.0), 128.0),
             "feet" => (330.0, V3::new(0.0, 0.17, 0.0), 118.0),
-            "tail" => (420.0, b.joint(rig::b::TAIL[1]) + V3::Y * 0.03, 118.0),
-            "neck" | "collar" => (330.0, b.joint(rig::b::HEAD) - V3::Y * 0.10, 118.0),
-            _ => (330.0, b.joint(rig::b::HEAD) + V3::Y * if place == "head" { 0.08 } else { 0.0 }, 118.0),
+            "tail" => (360.0, b.joint(rig::b::TAIL[1]) + V3::Y * 0.03, 118.0),
+            "neck" | "collar" => (285.0, b.joint(rig::b::HEAD) - V3::Y * 0.10, 118.0),
+            _ => (285.0, b.joint(rig::b::HEAD) + V3::Y * if place == "head" { 0.08 } else { 0.0 }, 118.0),
         };
         let (x, y) = (c.x * ppu, (c.z * cam().0 - c.y * cam().1) * ppu);
         let rect = RECT { left: (x - k) as i32, top: (y - k) as i32, right: (x + k) as i32, bottom: (y + k) as i32 };
@@ -404,7 +413,7 @@ impl House {
             // the pictures down the side first
             let first = |i: &&Item| matches!(i.id, "old_soccer_ball" | "santa_hat" | "find_photo_cat");
             catalog::ITEMS.iter().rev().filter(|i| !first(i)).chain(catalog::ITEMS.iter().filter(first)).collect()
-        }, toast: None, try_on: None, snaps: vec![], rx: None, photo_count: 0, edited: None, woke: Instant::now(), moods: vec![], more: false, link: 0, polled: Instant::now(), told: None, moved: HashMap::new(), pick: None, aside, place: "head", tall: 1.0, fly: HashMap::new(), hand_at: Pos2::ZERO }
+        }, toast: None, try_on: None, snaps: vec![], rx: None, photo_count: 0, edited: None, woke: Instant::now(), moods: vec![], more: false, link: 0, polled: Instant::now(), told: None, moved: HashMap::new(), pick: None, aside, place: "head", tall: 1.0, fly: HashMap::new(), hand_at: Pos2::ZERO, salon: None, len: vec![], combed: Instant::now().checked_sub(Duration::from_secs(9999)).unwrap_or_else(Instant::now) }
     }
     fn ask(&mut self, c: Cmd) {
         if !win::send(&c) {
@@ -482,7 +491,7 @@ impl House {
             // room for whatever's on his head
             let hat = wear.iter().any(|w| catalog::ITEMS.iter().any(|i| i.mesh == w.0 && i.cat == Cat::Wear && catalog::slot(i.id) == "head"));
             self.tall += (hat as u8 as f32 - self.tall) * (dt * 8.0).min(1.0);
-            let ppu = ph as f32 * (0.74 - 0.11 * self.tall);
+            let ppu = ph as f32 * (0.69 - 0.09 * self.tall);
             let mut s = Scene::default();
             app::levi_draws(&self.body, &wear, 14, 0.0, &mut s);
             let cy = (-(0.47 + 0.10 * self.tall) * cam().1 * ppu) as i32;
@@ -1284,6 +1293,11 @@ impl House {
 impl eframe::App for House {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.refresh();
+        if self.salon.is_some() && self.tab != Tab::Salon {
+            self.leave_salon();
+            self.combed = Instant::now().checked_sub(Duration::from_secs(9999)).unwrap_or(self.combed);
+            self.turn = 0.35;
+        }
         // a few pictures at a time, so the window opens straight away
         let next: Vec<_> = (0..4).map_while(|_| self.next_picture()).collect();
         if let Some(r) = &mut self.r {
@@ -1294,14 +1308,23 @@ impl eframe::App for House {
                 ctx.request_repaint();
             }
             let more = !next.is_empty();
+            if more {
+                // clothes are easier to see on short hair
+                r.hair(&vec![crate::hair::CUT; r.lib().points()]);
+            } else if self.salon.is_none() && self.combed.elapsed() > Duration::from_secs(600) {
+                self.len = crate::hair::Hair::load(r.lib().points()).len;
+                r.hair(&self.len);
+                self.combed = Instant::now();
+            }
             for i in next {
                 if let Some(img) = thumb(r, i) {
                     self.thumbs.insert(i.id, ctx.load_texture(i.id, img, TextureOptions::LINEAR));
                 }
             }
             if more {
+                r.hair(self.salon.as_ref().map_or(&self.len, |s| &s.hair.len));
                 ctx.request_repaint();
-            } else if self.tab != Tab::Levi && self.tab != Tab::Closet {
+            } else if !matches!(self.tab, Tab::Levi | Tab::Closet | Tab::Salon) {
                 r.trim(|_| false);
             }
         }
@@ -1335,6 +1358,7 @@ impl eframe::App for House {
                 };
                 match t {
                     Tab::Settings => gear(p, c, 11.5, Color32::from_rgb(134, 125, 118), if on { CARD } else { Color32::from_rgb(238, 231, 217) }),
+                    Tab::Salon => salon::icon(p, c),
                     Tab::Shop => {
                         p.circle_filled(c, 12.0, Color32::from_rgb(214, 152, 32));
                         p.circle_filled(c - vec2(0.0, 0.8), 10.0, Color32::from_rgb(249, 200, 74));
@@ -1361,6 +1385,7 @@ impl eframe::App for House {
                 }
                 Tab::Toys => self.toys(ui),
                 Tab::Closet => self.closet(ui),
+                Tab::Salon => self.salon(ui),
                 Tab::Shop => self.shop(ui),
                 Tab::Album => self.album(ui),
                 Tab::Settings => self.settings(ui),

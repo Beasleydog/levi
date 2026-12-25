@@ -68,6 +68,8 @@ struct App {
     last_set: Option<(i32, i32)>,
     toybox: Option<([i32; 4], u32)>,
     over_box: (bool, Instant),
+    /// when we last looked at how long his hair is
+    combed: Instant,
 }
 
 /// What the House wants to know many times a second: what's in your hand (its place in the
@@ -115,17 +117,17 @@ pub fn levi_box(w: &crate::world::World, bd: &crate::body::Body, wear: &[(&'stat
         hi = hi.max(p + r * ppu);
     };
     for i in [b::ROOT, b::CHEST, b::NECK] {
-        add(w.to_screen(bd.joint(i)), 0.24);
+        add(w.to_screen(bd.joint(i)), 0.33);
     }
-    add(w.to_screen(bd.joint(b::HEAD)), 0.46);
-    add(w.to_screen(bd.mouth().0), 0.12);
+    add(w.to_screen(bd.joint(b::HEAD)), 0.52);
+    add(w.to_screen(bd.mouth().0), 0.18);
     for i in 0..4 {
         let n = if i < 2 { 2 } else { 3 };
-        add(w.to_screen(bd.joint(b::LEG[i] + n)), 0.155);
-        add(w.to_screen(bd.joint(b::LEG[i] + 1)), 0.12);
+        add(w.to_screen(bd.joint(b::LEG[i] + n)), 0.23);
+        add(w.to_screen(bd.joint(b::LEG[i] + 1)), 0.18);
     }
     for &t in &b::TAIL {
-        add(w.to_screen(bd.joint(t)), 0.20);
+        add(w.to_screen(bd.joint(t)), 0.28);
     }
     for i in wear {
         let r = catalog::room(i.0);
@@ -170,7 +172,8 @@ impl App {
         let away = if g.s.last_seen == 0 { 24.0 } else { now_unix().saturating_sub(g.s.last_seen) as f32 / 3600.0 };
         wins.tray(true, "Levi");
         let past = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
-        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), perch_boost: past, last_set: None, toybox: None, over_box: (false, past) };
+        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
+        a.comb();
         // he rested while you were away
         let n = &mut a.g.s.needs;
         n.energy = (n.energy + away * 0.12).min(1.0);
@@ -263,6 +266,10 @@ impl App {
         }
         if self.r.lost() {
             self.rebuild();
+        }
+        if std::mem::take(&mut self.g.trim) || self.combed.elapsed() > Duration::from_secs(3600) {
+            self.comb();
+            self.g.l.body.motion = 1.0;
         }
         if self.draw().is_err() {
             self.rebuild();
@@ -836,11 +843,18 @@ impl App {
         }
     }
 
+    /// Fetch his hair as it is now: it's been cut, or it's had time to grow.
+    fn comb(&mut self) {
+        let n = self.r.lib().points();
+        self.r.hair(&crate::hair::Hair::load(n).len);
+        self.combed = Instant::now();
+    }
     /// The graphics driver restarted: build it all again.
     fn rebuild(&mut self) {
         let Ok(r) = Renderer::new() else { return };
         let Ok(s) = Stage::new(&r, &self.wins) else { return };
         self.r = r;
+        self.comb();
         self.stage = s;
         self.levi = None;
         self.order.clear();
@@ -910,7 +924,7 @@ impl App {
             if self.g.l.dip > 0.0 {
                 rect.bottom = rect.bottom.min((self.g.edge() + (1.0 - self.g.l.dip) * 1.3 * ppu) as i32).max(rect.top + 2);
             }
-            let shells = if ppu > 220.0 { 18 } else { 14 };
+            let shells = if ppu > 220.0 { 24 } else { 18 };
             levi_draws(bd, &worn, shells, self.g.l.wet, &mut s);
             self.r.draw(rect, ppu, &s, &bd.solved.skin)?;
             self.scene = s;

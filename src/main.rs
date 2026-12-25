@@ -2,6 +2,7 @@
 mod app;
 mod body;
 mod brain;
+mod hair;
 mod house;
 mod photos;
 mod sound;

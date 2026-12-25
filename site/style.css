@@ -69,6 +69,7 @@ button { font: inherit; color: inherit; }
 .tag:active { transform: rotate(4deg) scale(.97); }
 .tag:focus-visible { outline: 4px solid var(--ink); outline-offset: 10px; border-radius: 50%; }
 .fine { margin: 26px auto 0; max-width: 46ch; color: var(--soft); font-size: 16px; }
+.other { margin: 22px auto 0; font-weight: 700; } .other a { color: var(--tag-deep); text-underline-offset: 4px; display: inline-block; padding: 8px 12px; }
 .notwin { margin: 18px auto 0; font-weight: 700; }
 .copy { margin-left: 6px; min-height: 44px; padding: 6px 18px; border: 2px solid var(--ink); border-radius: 99px; background: none; font-weight: 700; cursor: pointer; }
 
@@ -86,16 +87,6 @@ button { font: inherit; color: inherit; }
 .nap { background: var(--dusk); grid-template-columns: minmax(0, 1fr) 60vw; }
 .nap .words { align-self: start; }
 .nap .pic { width: 68vw; max-width: none; margin: 60px 0 0 3vw; }
-.finds { background: var(--mint); grid-template-columns: minmax(0, 1fr) 38vw; grid-template-areas: "w p" "l l"; column-gap: 5vw; }
-.finds .words { grid-area: w; padding-bottom: 40px; }
-.finds .pic { grid-area: p; width: 44vw; max-width: none; margin: 48px 0 0 -3vw; }
-.loot { grid-area: l; position: relative; z-index: 1; margin: 0 calc(var(--gut) * -1); padding: 34px var(--gut) 40px; background: var(--card); display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 28px 24px; }
-.loot li, .shelf li { text-align: center; line-height: 1.35; font-size: 16px; }
-.loot img, .shelf img { height: clamp(84px, 9vw, 132px); width: 100%; object-fit: contain; margin-bottom: 14px; }
-.loot li img, .shelf li img { transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
-.loot li:hover img, .shelf li:hover img { transform: translateY(-8px) rotate(-5deg); }
-.loot b, .shelf b { display: block; font-size: 17px; font-weight: 800; }
-.loot span, .shelf span { color: var(--soft); }
 
 /* ---------- shop ---------- */
 .shop { padding: clamp(56px, 8vw, 120px) 0 0; }
@@ -114,20 +105,11 @@ button { font: inherit; color: inherit; }
 /* the shelf his things stand on */
 .shelf { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 24px; padding: 44px var(--gut) 40px; background: linear-gradient(#e7d2ab, #f1e2c6); border-top: 16px solid var(--tan-deep); }
 
-/* ---------- moods: colours are the ones in his settings ---------- */
-.moods { padding-top: clamp(64px, 8vw, 120px); text-align: center; background: var(--cream); }
-.moods h2 { padding: 0 var(--gut); }
-.moods ul { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: clamp(36px, 4.5vw, 64px); }
-.moods li { display: flex; flex-direction: column; overflow: hidden; padding-top: 38px; }
-.moods h3 { font-size: clamp(25px, 2.5vw, 38px); line-height: 1.1; }
-.moods li p { margin-top: 8px; font-weight: 600; }
-.moods li img { width: 100%; margin-top: auto; padding-top: 24px; transform: translateY(7%); transition: transform .35s cubic-bezier(.3, 1.5, .5, 1); transform-origin: 50% 100%; }
-.moods li:hover img { transform: translateY(2%) scale(1.05); }
 .potato { background: #d8ddee; } .good { background: #f3dfb4; } .velcro { background: #f3cfcb; } .menace { background: #c0e3d5; }
 .after { padding: 26px var(--gut); font-weight: 600; }
 
-.light { background: var(--sand); grid-template-columns: 54vw minmax(0, 1fr); column-gap: 4vw; }
-.light .pic { width: 62vw; max-width: none; margin: 60px 0 0 -9vw; align-self: end; }
+.cut { background: var(--sand); grid-template-columns: 54vw minmax(0, 1fr); column-gap: 4vw; }
+.cut .pic { width: 62vw; max-width: none; margin: 60px 0 0 -9vw; align-self: end; }
 
 /* ---------- questions ---------- */
 .faq { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 6vw; padding: clamp(56px, 8vw, 120px) var(--gut) 0; align-items: start; }
@@ -164,23 +146,18 @@ kbd { padding: 2px 9px 3px; border-radius: 7px; background: var(--card); box-sha
   .ball { left: 7vw; width: clamp(52px, 11vw, 84px); }
 }
 @media (max-width: 860px) {
-  .band, .finds { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; min-height: 0; }
-  .words, .finds .words, .shop .words { grid-area: auto; padding: 56px 0 0; }
+  .band { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; min-height: 0; }
+  .words, .shop .words { grid-area: auto; padding: 56px 0 0; }
   .words p { max-width: 42ch; }
   .fetch .pic { width: 108vw; margin: 28px 0 -16vw -4vw; }
   .thief .pic { order: 2; width: 100vw; margin: 26px 0 -20vw -16vw; }
   .nap .pic { width: 122vw; margin: 34px 0 -6vw calc(-3vw - var(--gut)); }
-  .finds .pic { grid-area: auto; width: 96vw; margin: 26px 0 -8vw -1vw; }
-  .loot { grid-area: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .shopfront { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .shopfront .words { order: -1; padding-top: 0; }
   /* on small screens the shelf slides sideways */
   .shelf { display: flex; overflow-x: auto; gap: 12px; scroll-snap-type: x proximity; scroll-padding: var(--gut); }
   .shelf li { flex: 0 0 158px; scroll-snap-align: start; }
-  .moods ul { grid-template-columns: repeat(2, 1fr); }
-  .moods li { padding: 28px 8px 0; }
-  .moods li img { width: calc(100% + 16px); max-width: none; margin-inline: -8px; }
-  .light .pic { order: 2; width: 114vw; margin: 30px 0 -7vw calc(-13vw - var(--gut)); }
+  .cut .pic { order: 2; width: 114vw; margin: 30px 0 -7vw calc(-13vw - var(--gut)); }
   .faq { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .answers { order: 1; padding: 24px 0 8px; }
   .ask { display: contents; }

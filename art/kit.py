@@ -32,6 +32,7 @@ class Part:
         s.b = np.zeros((N, 4), int); s.b[:, 0] = bone
         s.w = np.zeros((N, 4)); s.w[:, 0] = 1
         s.n = normals(s.v, s.f) if n is None else n
+        s.h = np.zeros(N)   # how far this sticks out from his skin
 
     def move(s, x=0, y=0, z=0):
         s.v = s.v + np.array([x, y, z]); return s
@@ -72,6 +73,7 @@ def join(*parts):
     for p in flat[1:]:
         for k in ('v', 'n', 'col', 'mat', 'b', 'w'):
             setattr(out, k, np.vstack([getattr(out, k), getattr(p, k)]))
+        out.h = np.concatenate([out.h, p.h])
         out.f = np.vstack([out.f, p.f + off]); off += len(p.v)
     return out
 
@@ -286,13 +288,13 @@ def blob(prims, voxel=.02, k=.03, bump=None, col=(1, 1, 1), mat=MATTE, soft=.03)
     fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     if (np.einsum('ij,ij->i', fn, nn[f[:, 0]])).sum() < 0:
         f = f[:, ::-1]
-    shade = np.ones(len(v))
+    shade = np.ones(len(v)); high = np.zeros(len(v))
     if bump:
         base = v.copy(); v = v.copy()
         for i in range(len(v)):
-            h, shade[i] = bump(base[i], nn[i]); v[i] = base[i] + nn[i] * h
+            h, shade[i] = bump(base[i], nn[i]); v[i] = base[i] + nn[i] * h; high[i] = h
     out = Part(v, f, col, mat)
-    out.rest_n = nn
+    out.rest_n = nn; out.h = high
     out.col = out.col * shade[:, None]
     # bones: nearest prims win, blending over `soft`
     ds, ts = zip(*[q.dist(out.v) for q in prims])
@@ -331,7 +333,8 @@ def write_pack(path, meshes):
             rec = np.zeros(N, dtype=[('p', '<f4', 3), ('n', 'i1', 4), ('c', 'u1', 4), ('m', 'u1', 4), ('b', 'u1', 4), ('w', 'u1', 4)])
             rec['p'] = p.v
             rec['n'][:, :3] = np.clip(np.round(p.n * 127), -127, 127)
-            rec['c'][:, :3] = np.clip(np.round(p.col * 255), 0, 255); rec['c'][:, 3] = 255
+            if len(p.h) == N: rec['n'][:, 3] = np.clip(np.round(p.h / .06 * 127), -127, 127)
+            rec['c'][:, :3] = np.clip(np.round(p.col * 255), 0, 255); rec['c'][:, 3] = 85   # how long the fur is; his own is set as he grows
             rec['m'] = np.clip(p.mat, 0, 255)
             rec['b'] = p.b
             w = np.round(p.w * 255).astype(int); w[:, 0] += 255 - w.sum(1)

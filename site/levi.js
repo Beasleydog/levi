@@ -1,12 +1,30 @@
-// The download lives in one place. Change it here and every button follows.
-// (The same address is written into index.html so the buttons work without JavaScript.)
-const DOWNLOAD = "https://github.com/Beasleydog/levi/releases/latest/download/Levi.exe";
+// The downloads live in one place. Change them here and every button follows.
+// (The same addresses are written into index.html so the buttons work without JavaScript.)
+const FILES = "https://github.com/Beasleydog/levi/releases/latest/download/";
+const SYSTEMS = {
+  win: { name: "Windows", file: "Levi.exe", needs: "Windows<br>10 and 11", note: "Windows will say the publisher is unknown, because the app isn't signed. Choose More info, then Run anyway." },
+  mac: { name: "Mac", file: "Levi.dmg", needs: "macOS 11<br>or later", note: "The app isn't signed with Apple, so your Mac will block it the first time. Open System Settings, Privacy & Security, and choose Open Anyway.", keys: "<kbd>Control</kbd> <kbd>Option</kbd> <kbd>L</kbd>" },
+};
 
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 document.documentElement.classList.add("js");
-$$("[data-download]").forEach((a) => (a.href = DOWNLOAD));
+
+// which computer is this? iPads say they're Macs, but no Mac has a touch screen
+function system(n = navigator) {
+  const p = `${n.userAgentData?.platform || ""} ${n.platform || ""} ${n.userAgent}`;
+  if (/android|iphone|ipad|ipod|mobile/i.test(p) || (/mac/i.test(p) && n.maxTouchPoints > 1)) return "phone";
+  if (/mac/i.test(p)) return "mac";
+  return /win/i.test(p) ? "win" : "other";
+}
+const here = system(), mine = SYSTEMS[here] || SYSTEMS.win, other = mine === SYSTEMS.mac ? SYSTEMS.win : SYSTEMS.mac;
+$$("[data-download]").forEach((a) => (a.href = FILES + mine.file));
+$$("[data-for]").forEach((s) => (s.textContent = `for ${mine.name}`));
+$$("[data-needs]").forEach((s) => (s.innerHTML = mine.needs));
+$$("[data-note]").forEach((s) => (s.textContent = mine.note));
+$$("[data-other]").forEach((a) => { a.href = FILES + other.file; a.textContent = `Download for ${other.name}`; });
+if (mine.keys) $$("[data-keys]").forEach((s) => (s.innerHTML = mine.keys));
 
 // ---- his face: 7 by 3 pictures of the real model, one for each way he can look
 const face = $("#face"), hero = $("#hero"), ball = $("#ball"), bubble = $("#bubble");
@@ -79,13 +97,12 @@ function say(t) {
 }
 
 // ---- boop
-let boops = 0;
 $("#nose").addEventListener("click", async () => {
   if (busy) return;
   busy = true;
   await load("boop").catch(() => {});
   show("boop");
-  say(["Boop!", "Again!", "Hee!", "Boop!"][boops++ % 4]);
+  say("Boop!");
   face.classList.add("boop");
   await wait(620);
   face.classList.remove("boop");
@@ -173,10 +190,10 @@ if (!calm.matches && "IntersectionObserver" in window) {
   $$(".band .pic").forEach((p) => { const s = p.closest(".band"); p.classList.add("rise"); s.firstRise = p; up.observe(s); });
 }
 
-// ---- visitors who aren't on Windows
-const os = navigator.userAgentData?.platform || navigator.userAgent;
-if (!/win/i.test(os)) {
+// ---- phones and tablets can't run him
+if (here === "phone") {
   $(".notwin").hidden = false;
+  $("[data-note]").hidden = true;
   $(".copy").addEventListener("click", async (e) => {
     try { await navigator.clipboard.writeText(location.href); e.target.textContent = "Copied"; } catch { e.target.textContent = location.host; }
   });

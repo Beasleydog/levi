@@ -136,6 +136,8 @@ pub struct Game {
     pub l: Levi,
     pub s: Save,
     pub snd: Vec<Snd>,
+    /// his hair's changed: have another look
+    pub trim: bool,
     /// minutes since midnight, and the month
     pub clock: (f32, u32, u32),
     pub cursor_idle: f32,
@@ -184,7 +186,7 @@ impl Game {
             w.to_floor(Vec2::new(r.0, r.1))
         });
         let at = w.clamp(at, 0.4, TALL);
-        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None };
+        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None };
         g.l.parked = g.s.parked;
         if g.s.peek {
             (g.l.parked, g.l.peek, g.l.dip) = (true, true, 1.0);
@@ -563,6 +565,13 @@ impl Game {
             Cmd::Come => self.come(),
             Cmd::Place => self.place(),
             Cmd::Peek => self.go_peek(),
+            Cmd::Hair(big) => {
+                self.trim = true;
+                if big && !self.l.held && !self.l.peek {
+                    self.up();
+                    self.l.todo.push_back(Do::Shake(1.2));
+                }
+            }
             Cmd::Bath => self.bath(),
             Cmd::Course => self.course(),
             Cmd::Seek => {

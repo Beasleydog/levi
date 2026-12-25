@@ -173,6 +173,8 @@ pub enum Cmd {
     Bath,
     Course,
     Seek,
+    /// his hair's been cut (true: and he'd like a shake)
+    Hair(bool),
     PhotoNow,
     PhotoMode,
     /// where his toy box is on screen (left, top, right, bottom) and whose window that is

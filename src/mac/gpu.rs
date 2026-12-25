@@ -133,8 +133,17 @@ impl Renderer {
         }
         let (verts, tris) = self.lib.bytes(name)?;
         let buf = |b: &[u8]| unsafe { self.dev.newBufferWithBytes_length_options(NonNull::new(b.as_ptr() as *mut c_void)?, b.len(), MTLResourceOptions::empty()) };
-        self.meshes.insert(name, Mesh { vb: buf(verts)?, ib: buf(tris)?, n: tris.len() / 2 });
+        self.meshes.insert(name, Mesh { vb: buf(&verts)?, ib: buf(tris)?, n: tris.len() / 2 });
         Some(())
+    }
+
+    pub fn lib(&self) -> &Library {
+        &self.lib
+    }
+    /// His hair's been cut, or it's grown.
+    pub fn hair(&mut self, len: &[u8]) {
+        self.lib.hair(len);
+        self.meshes.remove("levi");
     }
 
     /// Let go of meshes that aren't on screen any more.
@@ -170,6 +179,9 @@ impl Renderer {
     pub fn draw(&mut self, rect: RECT, ppu: f32, scene: &Scene, bones: &[Mat4]) -> Result<()> {
         let (w, h) = ((rect.right - rect.left).max(1) as u32, (rect.bottom - rect.top).max(1) as u32);
         self.ensure(w, h)?;
+        if self.lib.dress(&scene.draws) {
+            self.meshes.remove("levi");
+        }
         for d in &scene.draws {
             self.mesh(d.mesh);
         }

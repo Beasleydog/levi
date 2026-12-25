@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Levi, a small black dog for your desktop</title>
-<meta name="description" content="Levi is a curly black poodle mix who lives on your Windows desktop. He plays fetch, naps on your windows and drags in odd things he found. Free.">
+<title>Levi, a desktop dog</title>
+<meta name="description" content="A free desktop pet for Windows and Mac: a curly black dog that plays fetch, sleeps on your windows and needs a haircut now and then.">
 <!-- SITE ADDRESS: og:url and og:image need the full address. Change both (and add a CNAME file) when the page gets its own domain -->
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://beasleydog.github.io/levi/">
-<meta property="og:title" content="Levi, a small black dog for your desktop">
-<meta property="og:description" content="He plays fetch, naps on your windows and drags in odd things he found. Free, for Windows.">
+<meta property="og:title" content="Levi, a desktop dog">
+<meta property="og:description" content="A free desktop pet for Windows and Mac. Play fetch, dress him up, cut his hair.">
 <meta property="og:image" content="https://beasleydog.github.io/levi/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -28,11 +28,11 @@
 
 <header class="hero" id="hero">
   <h1 class="name"><span>Le</span><span>vi</span></h1>
-  <p class="say say-l">A small black dog who lives on your desktop.</p>
-  <p class="say say-r">He wanders over your windows and gets into things.</p>
+  <p class="say say-l">A dog for your desktop.</p>
+  <p class="say say-r">He walks around on your screen while you work.</p>
 
   <div class="face" id="face">
-    <img class="on" id="face-first" src="img/look-13.webp" width="960" height="805" alt="Levi, a curly black poodle mix with brown eyes and his tongue out, looking straight at you">
+    <img class="on" id="face-first" src="img/look-13.webp" width="960" height="805" alt="Levi, a fluffy black poodle mix with brown eyes and his tongue out">
     <button class="nose" id="nose" type="button" aria-label="Boop Levi's nose"></button>
     <span class="bubble" id="bubble" role="status"></span>
   </div>
@@ -47,60 +47,30 @@
 <section class="collar" aria-label="Download">
   <div class="strap" aria-hidden="true"><i class="buckle"></i></div>
   <div class="tagrow">
-    <p class="fact fact-l">Windows<br>10 and 11</p>
-    <a class="tag" data-download href="https://github.com/Beasleydog/levi/releases/latest/download/Levi.exe"><b>Download</b><span>for Windows</span></a>
+    <p class="fact fact-l" data-needs>Windows<br>10 and 11</p>
+    <a class="tag" data-download href="https://github.com/Beasleydog/levi/releases/latest/download/Levi.exe"><b>Download</b><span data-for>for Windows</span></a>
     <p class="fact fact-r">Free, with<br>no account</p>
   </div>
-  <p class="fine">Windows may show an "unknown publisher" notice, because the app isn't signed.</p>
-  <p class="notwin" hidden>Levi only runs on Windows for now. A Mac version is on the way. <button type="button" class="copy">Copy the link for later</button></p>
+  <p class="other"><a data-other href="https://github.com/Beasleydog/levi/releases/latest/download/Levi.dmg">Download for Mac</a></p>
+  <p class="fine" data-note>Windows will say the publisher is unknown, because the app isn't signed. Choose More info, then Run anyway.</p>
+  <p class="notwin" hidden>Levi runs on Windows and Mac computers, not phones. <button type="button" class="copy">Copy the link</button></p>
 </section>
 
 <section class="band fetch">
   <div class="words">
-    <h2>Throw something. He'll probably bring it back.</h2>
-    <p>Pick up a toy and flick it. It bounces and rolls off across your screen, and he goes after it.</p>
-    <p>His favourite is an old soccer ball, flat and chewed open. Nothing you buy will ever beat it.</p>
+    <h2>Play fetch</h2>
+    <p>Drag a toy out of the toy box and throw it. He runs after it and brings it back.</p>
   </div>
-  <!-- OPTIONAL CLIP SLOT. When there's a short recording from the renderer, put it here in place of the
-       picture below (keep the picture as the poster, and keep it muted):
-       <video class="pic" src="img/fetch.webm" poster="img/fetch.webp" muted loop playsinline preload="none" aria-label="Levi chasing a ball"></video> -->
-  <img class="pic" src="img/fetch.webp" width="786" height="820" loading="lazy" alt="Levi holding a battered old soccer ball in his mouth">
+  <img class="pic" src="img/fetch.webp" width="639" height="803" loading="lazy" alt="Levi holding a soccer ball in his mouth">
 </section>
 
-<section class="band thief">
-  <div class="pic">
-    <img src="img/thief.webp" width="673" height="820" loading="lazy" alt="Levi glancing sideways with a mouse pointer in his mouth">
-    <svg class="pointer" viewBox="0 0 24 34" aria-hidden="true"><path d="M2 2v25l6-5.6 4.2 10 4.8-2-4.2-9.8H21z" fill="#fff" stroke="#2b2622" stroke-width="1.8" stroke-linejoin="round"/></svg>
-  </div>
+<section class="band cut">
+  <img class="pic" src="img/cut.webp" width="798" height="806" loading="lazy" alt="Levi with bald patches on his side, head and tail">
   <div class="words">
-    <h2>That was your cursor.</h2>
-    <p>Let him, and once in a while he'll grab your pointer and run. Shake the mouse to get it back.</p>
-    <p>He only does this if you turn on Cursor thief in his settings.</p>
+    <h2>Cut his hair</h2>
+    <p>His hair grows every day. Trim it with scissors or a razor, one patch at a time.</p>
+    <p>There's no undo. A shaved patch takes two weeks to grow back.</p>
   </div>
-</section>
-
-<section class="band nap">
-  <div class="words">
-    <h2>Then he needs a lie down.</h2>
-    <p>Set him on top of a window and he'll settle there, and ride along when you move it. Put a bed out and he'll go and use that.</p>
-  </div>
-  <img class="pic" src="img/doze.webp" width="1000" height="804" loading="lazy" alt="Levi fast asleep with his chin near his paws">
-</section>
-
-<section class="band finds">
-  <div class="words">
-    <h2>Look what he found.</h2>
-    <p>He turns up with odd things, very pleased with himself. Everything he finds goes in his album. Now and then he tows in a photo of himself, too.</p>
-  </div>
-  <img class="pic" src="img/finds.webp" width="696" height="820" loading="lazy" alt="Levi with a rolled newspaper in his mouth, head tilted">
-  <ul class="loot">
-    <li><img src="img/item-sock.webp" width="109" height="240" loading="lazy" alt=""><b>An Odd Sock</b><span>The right one is still at large.</span></li>
-    <li><img src="img/item-mug.webp" width="220" height="240" loading="lazy" alt=""><b>Somebody's Mug</b><span>Still a bit warm.</span></li>
-    <li><img src="img/item-letter.webp" width="240" height="235" loading="lazy" alt=""><b>Sealed Letter</b><span>Addressed to "The Human".</span></li>
-    <li><img src="img/item-photo_cat.webp" width="163" height="240" loading="lazy" alt=""><b>Photo of a Cat</b><span>He'd rather you didn't ask.</span></li>
-    <li><img src="img/item-cone.webp" width="238" height="240" loading="lazy" alt=""><b>The Cone</b><span>We don't talk about the cone.</span></li>
-    <li><img src="img/item-trophy.webp" width="193" height="240" loading="lazy" alt=""><b>Trophy</b><span>Best Boy, runner-up. There was a recount.</span></li>
-  </ul>
 </section>
 
 <section class="shop">
@@ -109,11 +79,10 @@
       <img id="fit" src="img/wear-plain.webp" width="680" height="725" loading="lazy" alt="Levi in his tan collar and blue tag">
     </div>
     <div class="words">
-      <h2>He has a shop. The coins are pretend.</h2>
-      <p>Play fetch, tug a rope, teach him a trick or give him a good scratch, and he earns coins. Spend them on toys, snacks, furniture and hats.</p>
-      <p>There's no real money anywhere in it.</p>
+      <h2>102 outfits</h2>
+      <p>Playing with him earns coins for clothes, toys and food. Coins can't be bought with real money.</p>
       <fieldset class="rack">
-        <legend>Try something on him</legend>
+        <legend>Try some on</legend>
         <label><input type="radio" name="fit" value="plain" checked><span>Collar</span></label>
         <label><input type="radio" name="fit" value="sunglasses"><span>Sunglasses</span></label>
         <label><input type="radio" name="fit" value="santa_hat"><span>Santa hat</span></label>
@@ -125,62 +94,58 @@
     </div>
   </div>
   <ul class="shelf" tabindex="0" aria-label="A few things from the shop">
-    <li><img src="img/item-plush_goose.webp" width="200" height="240" loading="lazy" alt=""><b>Mini Goose</b><span>Honks.</span></li>
-    <li><img src="img/item-rc_car.webp" width="220" height="240" loading="lazy" alt=""><b>Remote-control Car</b><span>It drives after your cursor.</span></li>
-    <li><img src="img/item-birthday_cake.webp" width="220" height="240" loading="lazy" alt=""><b>Birthday Cake</b><span>Dog-safe. Candles for show.</span></li>
-    <li><img src="img/item-crate_den.webp" width="183" height="240" loading="lazy" alt=""><b>Levi's Den</b><span>His own little house.</span></li>
-    <li><img src="img/item-ball_launcher.webp" width="237" height="240" loading="lazy" alt=""><b>Ball Launcher</b><span>Give him time and he'll load it himself.</span></li>
-    <li><img src="img/item-plush_mailman.webp" width="182" height="240" loading="lazy" alt=""><b>Tiny Mailman</b><span>They meet at last.</span></li>
+    <li><img src="img/item-plush_goose.webp" width="200" height="240" loading="lazy" alt=""><b>Mini Goose</b></li>
+    <li><img src="img/item-rc_car.webp" width="220" height="240" loading="lazy" alt=""><b>Remote-control Car</b></li>
+    <li><img src="img/item-birthday_cake.webp" width="220" height="240" loading="lazy" alt=""><b>Birthday Cake</b></li>
+    <li><img src="img/item-crate_den.webp" width="183" height="240" loading="lazy" alt=""><b>Levi's Den</b></li>
+    <li><img src="img/item-ball_launcher.webp" width="237" height="240" loading="lazy" alt=""><b>Ball Launcher</b></li>
+    <li><img src="img/item-plush_mailman.webp" width="182" height="240" loading="lazy" alt=""><b>Tiny Mailman</b></li>
   </ul>
 </section>
 
-<section class="moods">
-  <h2>Pick the dog you can live with</h2>
-  <ul>
-    <li class="potato"><h3>Couch potato</h3><p>Naps. Snacks. Naps.</p><img src="img/potato.webp" width="560" height="607" loading="lazy" alt="Levi lying down with heavy eyelids"></li>
-    <li class="good"><h3>Good boy</h3><p>Plays, then rests.</p><img src="img/good.webp" width="560" height="607" loading="lazy" alt="Levi sitting up nicely with his tongue out"></li>
-    <li class="velcro"><h3>Velcro dog</h3><p>Never far from you.</p><img src="img/velcro.webp" width="560" height="607" loading="lazy" alt="Levi very close up, staring at you with wide eyes"></li>
-    <li class="menace"><h3>Little menace</h3><p>Zoomies and schemes.</p><img src="img/menace.webp" width="560" height="607" loading="lazy" alt="Levi in a play bow, tongue out, up to something"></li>
-  </ul>
-  <p class="after">You can change your mind any time in his settings.</p>
-</section>
-
-<section class="band light">
-  <img class="pic" src="img/nap.webp" width="1000" height="831" loading="lazy" alt="Levi asleep, lying down with his front paws out">
+<section class="band nap">
   <div class="words">
-    <h2>He's easy on the computer.</h2>
-    <p>When he sits still or falls asleep, he slows right down and so does the work of drawing him.</p>
-    <p>Start a game or put a film full screen and he slips away until you're done. If you'd like to save a little battery, turn off Extra smooth.</p>
-    <p>On the laptop he was made on, he uses about 0.3% of the processor while he runs around, none while he's hidden, and around 85 MB of memory.</p>
+    <h2>He sleeps on your windows</h2>
+    <p>Put him on top of a window and he stays on it when you move it. Drag him past the bottom of the screen and only his head shows.</p>
+  </div>
+  <img class="pic" src="img/nap.webp" width="512" height="492" loading="lazy" alt="Levi asleep, lying down">
+</section>
+
+<section class="band thief">
+  <div class="pic">
+    <img src="img/thief.webp" width="570" height="774" loading="lazy" alt="Levi looking sideways with a mouse pointer in his mouth">
+    <svg class="pointer" viewBox="0 0 24 34" aria-hidden="true"><path d="M2 2v25l6-5.6 4.2 10 4.8-2-4.2-9.8H21z" fill="#fff" stroke="#2b2622" stroke-width="1.8" stroke-linejoin="round"/></svg>
+  </div>
+  <div class="words">
+    <h2>He can steal your cursor</h2>
+    <p>This is off until you turn it on in settings. Shake the mouse to get the cursor back.</p>
   </div>
 </section>
 
 <section class="faq">
   <div class="ask">
-    <h2>Good questions</h2>
-    <img src="img/tilt.webp" width="715" height="820" loading="lazy" alt="Levi with his head tilted right over, one ear swinging">
+    <h2>Questions</h2>
   </div>
   <div class="answers">
-    <details open><summary>Will he run on my computer?</summary><p>If it has Windows 10 or 11, yes. A Mac version is on the way.</p></details>
-    <details><summary>How do I get him out of the way?</summary><p>Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd> and he runs to the corner and sits. Or drag him to the bottom of the screen and he'll park there until you say so. You can also right-click him and hide him for an hour.</p></details>
-    <details><summary>Why does Windows say "unknown publisher"?</summary><p>Because the app isn't signed, and Windows is wary of apps it doesn't recognise. If you'd like to go ahead, choose More info, then Run anyway.</p></details>
-    <details><summary>Is he really free?</summary><p>Yes. There's no account to make, and the coins in his shop are pretend.</p></details>
-    <details><summary>Will he bother me while I work?</summary><p>Click him and he'll sit and stay. Calm mode keeps him along the bottom of the screen and away from your cursor.</p></details>
-    <details><summary>Is Levi a real dog?</summary><p>He is. A real black curly poodle mix, made small enough to fit on a screen.</p></details>
+    <details open><summary>What does he run on?</summary><p>Windows 10 and 11, and macOS 11 or later on Apple or Intel chips.</p></details>
+    <details><summary>Does he slow the computer down?</summary><p>No. He uses under 1% of the processor and about 80 MB of memory on a Windows laptop, and hides during full-screen games and videos.</p></details>
+    <details><summary>How do I get him out of the way?</summary><p>Press <span data-keys><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd></span> and he goes to the corner and sits. Right-click him to hide him for an hour or quit.</p></details>
+    <details data-open-mac><summary>My Mac won't open it</summary><p>The app isn't signed with Apple. Try to open it once, then go to System Settings, Privacy &amp; Security, and choose Open Anyway.</p></details>
+    <details><summary>Is Levi a real dog?</summary><p>Yes.</p></details>
   </div>
 </section>
 
 <section class="home">
-  <h2>Take him home</h2>
-  <img class="endface" src="img/end.webp" width="860" height="841" loading="lazy" alt="Levi looking up at you, mouth open, tongue out">
+  <img class="endface" src="img/end.webp" width="860" height="750" loading="lazy" alt="Levi looking up with his tongue out">
 </section>
 <section class="collar last" aria-label="Download again">
   <div class="strap" aria-hidden="true"><i class="buckle"></i></div>
   <div class="tagrow">
-    <p class="fact fact-l">Windows<br>10 and 11</p>
-    <a class="tag" data-download href="https://github.com/Beasleydog/levi/releases/latest/download/Levi.exe"><b>Download</b><span>for Windows</span></a>
+    <p class="fact fact-l" data-needs>Windows<br>10 and 11</p>
+    <a class="tag" data-download href="https://github.com/Beasleydog/levi/releases/latest/download/Levi.exe"><b>Download</b><span data-for>for Windows</span></a>
     <p class="fact fact-r">Free, with<br>no account</p>
   </div>
+  <p class="other"><a data-other href="https://github.com/Beasleydog/levi/releases/latest/download/Levi.dmg">Download for Mac</a></p>
 </section>
 </main>
 </body>

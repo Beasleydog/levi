@@ -160,9 +160,18 @@ impl Renderer {
             self.dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: bytes.len() as u32, Usage: D3D11_USAGE_IMMUTABLE, BindFlags: bind.0 as u32, ..Default::default() }, Some(&D3D11_SUBRESOURCE_DATA { pSysMem: bytes.as_ptr() as _, ..Default::default() }), Some(&mut b)).ok()?;
             b
         };
-        let m = Mesh { vb: buf(verts, D3D11_BIND_VERTEX_BUFFER)?, ib: buf(tris, D3D11_BIND_INDEX_BUFFER)?, n: tris.len() as u32 / 2 };
+        let m = Mesh { vb: buf(&verts, D3D11_BIND_VERTEX_BUFFER)?, ib: buf(tris, D3D11_BIND_INDEX_BUFFER)?, n: tris.len() as u32 / 2 };
         self.meshes.insert(name, m);
         Some(())
+    }
+
+    pub fn lib(&self) -> &Library {
+        &self.lib
+    }
+    /// His hair's been cut, or it's grown.
+    pub fn hair(&mut self, len: &[u8]) {
+        self.lib.hair(len);
+        self.meshes.remove("levi");
     }
 
     /// Let go of meshes that aren't on screen any more.
@@ -208,6 +217,9 @@ impl Renderer {
     pub fn draw(&mut self, rect: RECT, ppu: f32, scene: &Scene, bones: &[Mat4]) -> Result<()> {
         let (w, h) = ((rect.right - rect.left).max(1) as u32, (rect.bottom - rect.top).max(1) as u32);
         self.ensure(w, h)?;
+        if self.lib.dress(&scene.draws) {
+            self.meshes.remove("levi");
+        }
         for d in &scene.draws {
             self.mesh(d.mesh);
         }

@@ -4,6 +4,8 @@
 pub use crate::win::gpu::{Renderer, Result, Sprite, Stage};
 use crate::win::RECT;
 use glam::{Mat4, Vec2, Vec3};
+use crate::hair;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// How far the camera looks down, radians. The screen is a floor seen from here.
@@ -27,7 +29,9 @@ struct Entry {
 }
 
 /// Where every mesh sits in the packs built by art/*.py.
-pub struct Library(HashMap<&'static str, Entry>);
+pub struct Library(HashMap<&'static str, Entry>, Vec<u8>, Worn);
+/// what he has on, and how far it presses his hair down at each point of him
+type Worn = (Vec<&'static str>, Vec<u8>);
 
 impl Library {
     pub fn new() -> Library {
@@ -60,16 +64,48 @@ impl Library {
                 p += nv * 32 + ni * 2;
             }
         }
-        Library(map)
+        Library(map, hair::from_env().unwrap_or_default(), Default::default())
+    }
+    /// Every mesh worn in this scene; true if it's not what he had on last time.
+    pub fn dress(&mut self, draws: &[Draw]) -> bool {
+        if !draws.iter().any(|d| d.mesh == "levi") {
+            return false;
+        }
+        let on: Vec<_> = draws.iter().filter(|d| d.skinned && d.mesh != "levi").map(|d| d.mesh).collect();
+        if on == self.2.0 {
+            return false;
+        }
+        let him = self.0["levi"];
+        let press = hair::pressed(&him.data[him.verts..him.verts + him.nv * 32], &on.iter().filter_map(|m| self.bytes(m)).collect::<Vec<_>>());
+        self.2 = (on, press);
+        true
+    }
+    pub fn points(&self) -> usize {
+        self.0.get("levi").map_or(0, |e| e.nv)
+    }
+    /// How long his hair is at each point of him; empty is fluffy all over.
+    pub fn hair(&mut self, len: &[u8]) {
+        if hair::from_env().is_none() {
+            self.1 = len.to_vec();
+        }
     }
     pub fn bounds(&self, name: &str) -> (Vec3, Vec3) {
         self.0.get(name).map_or((Vec3::ZERO, Vec3::ZERO), |e| (e.lo, e.hi))
     }
     /// A mesh's (vertices, triangles) as they go to the graphics card.
-    pub fn bytes(&self, name: &str) -> Option<(&'static [u8], &'static [u8])> {
+    pub fn bytes(&self, name: &str) -> Option<(Cow<'static, [u8]>, &'static [u8])> {
         let e = self.0.get(name)?;
         let i = e.verts + e.nv * 32;
-        Some((&e.data[e.verts..i], &e.data[i..i + e.ni * 2]))
+        let mut v = Cow::Borrowed(&e.data[e.verts..i]);
+        if name == "levi" {
+            for (k, p) in v.to_mut().chunks_exact_mut(32).enumerate() {
+                p[19] = self.1.get(k).copied().unwrap_or(hair::FLUFFY);
+                if p[20] > 4 {
+                    p[22] = self.2.1.get(k).copied().unwrap_or(0);
+                }
+            }
+        }
+        Some((v, &e.data[i..i + e.ni * 2]))
     }
     pub fn has(&self, name: &str) -> bool {
         self.0.contains_key(name)

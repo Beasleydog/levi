@@ -178,7 +178,7 @@ snout = loft([
 for i,(x,y,z) in enumerate(snout.v):
     n = snout.n[i]
     h, sh = curl(snout.v[i],.032,.008)
-    snout.v[i] += n*h
+    snout.v[i] += n*h; snout.h[i] = h
     beard = smooth(.79,.698,y)*smooth(.39,.56,z)
     bridge = smooth(.752,.801,y) * smooth(.42,.52,z)
     l = (88+52*beard)*smooth(.405,.50,z)
@@ -193,7 +193,7 @@ jaw = loft([(.341,.044,.666,.728), (.405,.081,.657,.724), (.50,.073,.651,.704),
            26,.82, COAT,(84,25,0,0))
 for i,(x,y,z) in enumerate(jaw.v):
     h,sh = curl(jaw.v[i],.031,.006)
-    jaw.v[i] += jaw.n[i]*h
+    jaw.v[i] += jaw.n[i]*h; jaw.h[i] = h
     # Scoop out the floor of the mouth, leaving a fur-free lip around it.
     inside = smooth(.670,.697,y)*smooth(.064,.041,abs(x))
     jaw.v[i,1] -= .024*inside
@@ -448,6 +448,7 @@ def comb(src, count, length, width, twist):
                     f.append([i,i-1,i+1])
     out = Part(v,f,n=np.array(ns),mat=(26,22,0,0))
     out.b, out.w, out.col = np.array(bones), np.array(weights), np.array(cols)
+    out.h[:] = .06   # loose locks go altogether
     parts.append(out)
 
 
@@ -494,6 +495,7 @@ def feather(points, count, width, spread, tone, bone='head'):
                     f.append([a,a-1,a+1])
     p = Part(v,f,n=np.array(n),mat=(18,18,0,0))
     p.col = np.array(colors)
+    p.h[:] = .06
     rigid(p,bone)
 
 
@@ -545,7 +547,7 @@ def shell(prims, grow, keep, col='#ffffff', mat=TINTF, voxel=.016, trim=None, bu
         for i, v in enumerate(p.v):
             c = trim(*v)
             if c: p.col[i] = hexc(c); p.mat[i, 3] = 0
-    used = np.unique(p.f); re = -np.ones(len(p.v), int); re[used] = np.arange(len(used))
+    used = np.unique(p.f); re = -np.ones(len(p.v), int); re[used] = np.arange(len(used)); p.h = p.h[used]
     for a in ('v', 'n', 'col', 'mat', 'b', 'w'): setattr(p, a, getattr(p, a)[used])
     p.f = re[p.f]; return p
 torso = body[:4]

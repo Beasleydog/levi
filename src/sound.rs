@@ -35,6 +35,8 @@ pub enum Snd {
     Camera,
     Buy,
     Cheer,
+    Snip,
+    Buzz,
 }
 
 static PACK: &[u8] = include_bytes!("../assets/sounds.pack");
@@ -68,6 +70,8 @@ impl Snd {
             Snd::Camera => ("camera", 0.40, 0.0),
             Snd::Buy => ("buy", 0.30, 0.0),
             Snd::Cheer => ("cheer", 0.32, 0.0),
+            Snd::Snip => ("snip", 0.34, 0.07),
+            Snd::Buzz => ("buzz", 0.20, 0.0),
         }
     }
     /// Which take to play: `paw` might be paw_1 or paw_2.
@@ -96,6 +100,7 @@ impl Player {
             Snd::Bounce(_) | Snd::Pop => 60,
             Snd::Squeak | Snd::Honk => 180,
             Snd::Scratch | Snd::Munch => 110,
+            Snd::Buzz => 230,
             _ => 90,
         };
         let now = Instant::now();
