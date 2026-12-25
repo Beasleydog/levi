@@ -79,9 +79,6 @@ button { font: inherit; color: inherit; }
 .band .pic { align-self: end; }
 .fetch { background: var(--sky); grid-template-columns: minmax(0, 1fr) 56vw; }
 .fetch .pic { width: 62vw; max-width: none; margin: 40px 0 -9vw 2vw; }
-.thief { background: var(--rose); grid-template-columns: 50vw minmax(0, 1fr); }
-.thief .pic { position: relative; width: 56vw; margin: 40px 0 -12vw -13vw; cursor: none; }
-.thief .pic img { width: 100%; }
 .pointer { position: absolute; left: 69%; top: 55%; width: 9%; transform: rotate(-24deg); filter: drop-shadow(0 6px 5px #0004); }
 .nap { background: var(--dusk); grid-template-columns: minmax(0, 1fr) 60vw; }
 .nap .words { align-self: start; }
@@ -107,8 +104,6 @@ button { font: inherit; color: inherit; }
 .potato { background: #d8ddee; } .good { background: #f3dfb4; } .velcro { background: #f3cfcb; } .menace { background: #c0e3d5; }
 .after { padding: 26px var(--gut); font-weight: 600; }
 
-.hunt { background: var(--mint); grid-template-columns: minmax(0, 1fr) 56vw; }
-.hunt .pic { width: 64vw; max-width: none; margin: 60px 0 -3vw -1vw; }
 .cut { background: var(--sand); grid-template-columns: 54vw minmax(0, 1fr); column-gap: 4vw; }
 .cut .pic { width: 62vw; max-width: none; margin: 60px 0 0 -9vw; align-self: end; }
 
@@ -151,14 +146,12 @@ kbd { padding: 2px 9px 3px; border-radius: 7px; background: var(--card); box-sha
   .words, .shop .words { grid-area: auto; padding: 56px 0 0; }
   .words p { max-width: 42ch; }
   .fetch .pic { width: 108vw; margin: 28px 0 -16vw -4vw; }
-  .thief .pic { order: 2; width: 100vw; margin: 26px 0 -20vw -16vw; }
   .nap .pic { width: 122vw; margin: 34px 0 -6vw calc(-3vw - var(--gut)); }
   .shopfront { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .shopfront .words { order: -1; padding-top: 0; }
   /* on small screens the shelf slides sideways */
   .shelf { display: flex; overflow-x: auto; gap: 12px; scroll-snap-type: x proximity; scroll-padding: var(--gut); }
   .shelf li { flex: 0 0 158px; scroll-snap-align: start; }
-  .hunt .pic { width: 100%; margin: 24px 0 0; }
   .cut .pic { order: 2; width: 114vw; margin: 30px 0 -7vw calc(-13vw - var(--gut)); }
   .faq { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .answers { order: 1; padding: 24px 0 8px; }
