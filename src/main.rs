@@ -4,6 +4,7 @@ mod body;
 mod brain;
 mod hair;
 mod house;
+mod link;
 mod photos;
 mod sound;
 mod catalog;
@@ -14,6 +15,8 @@ mod win;
 #[path = "mac/mod.rs"]
 mod win;
 mod pretend;
+mod rag;
+mod wild;
 mod world;
 mod dev;
 mod render;

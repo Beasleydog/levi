@@ -192,6 +192,8 @@ pub struct World {
     pub things: Vec<Thing>,
     pub puffs: Vec<Puff>,
     pub photos: Vec<Photo>,
+    pub wild: Vec<crate::wild::Critter>,
+    pub stains: Vec<crate::wild::Stain>,
     pub phys: Physics,
     pub rng: Rng,
     pub noises: Vec<Noise>,
@@ -208,7 +210,12 @@ const BEAD: f32 = 0.066;
 
 impl World {
     pub fn new(seed: u64) -> World {
-        World { ppu: 150.0, screens: vec![], things: vec![], puffs: vec![], photos: vec![], phys: Physics::new(), rng: Rng(seed | 1), noises: vec![], coins_popped: vec![], time: 0.0, next: 1, cursor: Vec2::ZERO, cursor_v: Vec2::ZERO, treats: vec![] }
+        World { ppu: 150.0, screens: vec![], things: vec![], puffs: vec![], photos: vec![], wild: vec![], stains: vec![], phys: Physics::new(), rng: Rng(seed | 1), noises: vec![], coins_popped: vec![], time: 0.0, next: 1, cursor: Vec2::ZERO, cursor_v: Vec2::ZERO, treats: vec![] }
+    }
+
+    pub fn fresh(&mut self) -> u32 {
+        self.next += 1;
+        self.next - 1
     }
 
     // ---- where things are on screen ------------------------------------------------------------
@@ -396,7 +403,7 @@ impl World {
     }
 
     /// Where a grabbed thing hangs: a little above the floor, under the cursor.
-    fn hand(&self, lift: f32) -> Vec3 {
+    pub fn hand(&self, lift: f32) -> Vec3 {
         let (s, c) = cam();
         let z = (self.cursor.y / self.ppu + lift * c) / s;
         Vec3::new(self.cursor.x / self.ppu, lift, z)
@@ -431,6 +438,7 @@ impl World {
     pub fn lively(&self) -> bool {
         self.phys.awake()
             || !self.puffs.is_empty()
+            || self.wild.iter().any(|c| c.moving())
             || self.things.iter().any(|t| t.hold != Hold::Free || t.on > 0.0 && matches!(t.kind.does, Does::Sprinkler | Does::WindUp | Does::Drive) || t.kind.does == Does::Flutter)
             || self.photos.iter().any(|p| p.held || p.hauled || p.v.length() > 2.0 || p.rot.abs() > 0.05 && p.spin.abs() > 0.02)
     }

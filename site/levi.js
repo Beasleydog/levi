@@ -1,6 +1,6 @@
 // The downloads live in one place. Change them here and every button follows.
 // (The same addresses are written into index.html so the buttons work without JavaScript.)
-const FILES = "https://github.com/Beasleydog/levi/releases/latest/download/";
+const FILES = "/";
 const SYSTEMS = {
   win: { name: "Windows", file: "Levi.exe", needs: "Windows<br>10 and 11", note: "Windows will say the publisher is unknown, because the app isn't signed. Choose More info, then Run anyway." },
   mac: { name: "Mac", file: "Levi.dmg", needs: "macOS 11<br>or later", note: "The app isn't signed with Apple, so your Mac will block it the first time. Open System Settings, Privacy & Security, and choose Open Anyway.", keys: "<kbd>Control</kbd> <kbd>Option</kbd> <kbd>L</kbd>" },

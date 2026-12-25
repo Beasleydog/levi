@@ -707,3 +707,9 @@ impl Timer {
         app().nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&until), unsafe { NSDefaultRunLoopMode }, false);
     }
 }
+
+/// Looking at the screen would have to be allowed in System Settings, which isn't worth asking for:
+/// his pictures get a plain background here.
+pub fn grab(_: RECT) -> Option<Vec<u8>> {
+    None
+}

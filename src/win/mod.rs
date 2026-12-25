@@ -339,6 +339,32 @@ pub fn windows() -> Vec<(isize, RECT)> {
 
 /// Only Macs need telling that the House is an ordinary app.
 pub fn at_home() {}
+/// What's on this bit of the screen right now, as rgba.
+pub fn grab(r: RECT) -> Option<Vec<u8>> {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(screen);
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(dc, bmp);
+        let ok = BitBlt(dc, 0, 0, w, h, screen, r.left, r.top, SRCCOPY).is_ok();
+        SelectObject(dc, old);
+        let mut i = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let got = GetDIBits(dc, bmp, 0, h as u32, Some(px.as_mut_ptr() as _), &mut i, DIB_RGB_COLORS);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        if !ok || got == 0 {
+            return None;
+        }
+        for p in px.chunks_exact_mut(4) {
+            p.swap(0, 2);
+            p[3] = 255;
+        }
+        Some(px)
+    }
+}
 /// Something he has to tell you before he can even start.
 pub fn alert(title: &str, text: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), MB_ICONINFORMATION) };

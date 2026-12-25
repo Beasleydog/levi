@@ -17,6 +17,9 @@ pub fn cam() -> (f32, f32) {
 static LEVI: &[u8] = include_bytes!("../assets/levi.pack");
 static WEAR: &[u8] = include_bytes!("../assets/wear.pack");
 static TOYS: &[u8] = include_bytes!("../assets/toys.pack");
+static BEASTS: &[u8] = include_bytes!("../assets/wild.pack");
+/// Where a wild animal's bones go in the list: straight after all of his.
+pub const WILD: usize = crate::rig::N;
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -43,7 +46,7 @@ impl Library {
                 None => built_in,
             }
         };
-        for data in [from_disk("LEVI_PACK", LEVI), from_disk("LEVI_WEAR", WEAR), from_disk("LEVI_TOYS", TOYS)] {
+        for data in [from_disk("LEVI_PACK", LEVI), from_disk("LEVI_WEAR", WEAR), from_disk("LEVI_TOYS", TOYS), from_disk("LEVI_WILD", BEASTS)] {
             let u32_at = |p: usize| u32::from_le_bytes(data[p..p + 4].try_into().unwrap()) as usize;
             let mut p = 8;
             for _ in 0..u32_at(4) {
@@ -53,8 +56,8 @@ impl Library {
                 let (nv, ni) = (u32_at(p), u32_at(p + 4));
                 p += 8;
                 let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
-                // nobody asks how big clothes are, so they stay on disk until he wears them
-                for i in 0..if data.as_ptr() == WEAR.as_ptr() { 0 } else { nv } {
+                // nobody asks how big clothes or animals are, so they stay on disk until they're wanted
+                for i in 0..if data.as_ptr() == WEAR.as_ptr() || data.as_ptr() == BEASTS.as_ptr() { 0 } else { nv } {
                     let f = |k: usize| f32::from_le_bytes(data[p + i * 32 + k * 4..p + i * 32 + k * 4 + 4].try_into().unwrap());
                     let v = Vec3::new(f(0), f(1), f(2));
                     lo = lo.min(v);
@@ -120,6 +123,8 @@ pub struct Draw {
     pub alpha: f32,
     /// drawn with Levi's skeleton
     pub skinned: bool,
+    /// drawn with a wild animal's
+    pub wild: bool,
     /// layers of fur
     pub shells: u32,
     /// where something snug presses his fur flat: catalog::flat
@@ -129,7 +134,7 @@ pub struct Draw {
 
 impl Draw {
     pub fn new(mesh: &'static str, model: Mat4) -> Draw {
-        Draw { mesh, model, tint: [1.0; 3], alpha: 1.0, skinned: false, shells: 0, flat: 0, wet: 0.0 }
+        Draw { mesh, model, tint: [1.0; 3], alpha: 1.0, skinned: false, wild: false, shells: 0, flat: 0, wet: 0.0 }
     }
 }
 
@@ -161,6 +166,7 @@ pub enum Q {
     Text = 12,
     Card = 13,
     Drop = 14,
+    Splat = 15,
 }
 
 #[derive(Clone, Copy)]
@@ -238,13 +244,13 @@ impl FrameCb {
 }
 impl ObjCb {
     pub fn new(d: &Draw) -> ObjCb {
-        ObjCb { model: d.model, tint: [d.tint[0], d.tint[1], d.tint[2], d.flat as f32], opt: [d.skinned as u8 as f32, d.shells as f32, d.alpha, d.wet] }
+        ObjCb { model: d.model, tint: [d.tint[0], d.tint[1], d.tint[2], d.flat as f32], opt: [if d.wild { 2.0 } else { d.skinned as u8 as f32 }, d.shells as f32, d.alpha, d.wet] }
     }
 }
 /// Bones as three rows each, the way the shader reads them.
-pub fn bone_rows(bones: &[Mat4]) -> [[f32; 4]; 120] {
-    let mut rows = [[0f32; 4]; 120];
-    for (i, m) in bones.iter().enumerate().take(40) {
+pub fn bone_rows(bones: &[Mat4]) -> [[f32; 4]; 168] {
+    let mut rows = [[0f32; 4]; 168];
+    for (i, m) in bones.iter().enumerate().take(56) {
         let t = m.transpose().to_cols_array_2d();
         rows[i * 3..i * 3 + 3].copy_from_slice(&t[..3]);
     }

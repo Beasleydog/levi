@@ -36,9 +36,10 @@ enum Tab {
     Salon,
     Shop,
     Album,
+    Kills,
     Settings,
 }
-const TABS: [(Tab, &str); 7] = [(Tab::Levi, "Levi"), (Tab::Toys, "Toy box"), (Tab::Closet, "Closet"), (Tab::Salon, "Salon"), (Tab::Shop, "Shop"), (Tab::Album, "Album"), (Tab::Settings, "Settings")];
+const TABS: [(Tab, &str); 8] = [(Tab::Levi, "Levi"), (Tab::Toys, "Toy box"), (Tab::Closet, "Closet"), (Tab::Salon, "Salon"), (Tab::Shop, "Shop"), (Tab::Album, "Album"), (Tab::Kills, "Kills"), (Tab::Settings, "Settings")];
 
 struct House {
     tab: Tab,
@@ -57,6 +58,10 @@ struct House {
     toast: Option<(String, Instant)>,
     try_on: Option<&'static str>,
     snaps: Vec<TextureHandle>,
+    /// pictures of what he's caught, by file name; None if one's missing
+    shots: HashMap<String, Option<TextureHandle>>,
+    /// the one being looked at, counting from the oldest
+    big: Option<usize>,
     rx: Option<Receiver<photos::Picture>>,
     photo_count: usize,
     edited: Option<Instant>,
@@ -377,6 +382,25 @@ fn paw(p: &Painter, c: Pos2, r: f32, col: Color32) {
         p.add(Shape::ellipse_filled(c + vec2(x, y) * r, vec2(r * 0.2, r * 0.27), col));
     }
 }
+/// 2026-12-24 -> 24 Dec 2026
+fn date(d: &str) -> String {
+    const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let f: Vec<usize> = d.split('-').filter_map(|x| x.parse().ok()).collect();
+    match f[..] {
+        [y, m, d] if (1..=12).contains(&m) => format!("{d} {} {y}", M[m - 1]),
+        _ => d.into(),
+    }
+}
+fn bone(p: &Painter, c: Pos2) {
+    let col = Color32::from_rgb(134, 125, 118);
+    let d = vec2(0.80, -0.60);
+    p.line_segment([c - d * 8.0, c + d * 8.0], Stroke::new(5.0_f32, col));
+    for e in [-1.0, 1.0f32] {
+        for s in [-1.0, 1.0f32] {
+            p.circle_filled(c + d * 9.0 * e + vec2(-d.y, d.x) * 3.6 * s, 4.0, col);
+        }
+    }
+}
 fn gear(p: &Painter, c: Pos2, r: f32, col: Color32, hole: Color32) {
     for k in 0..8 {
         let d = Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4);
@@ -413,7 +437,7 @@ impl House {
             // the pictures down the side first
             let first = |i: &&Item| matches!(i.id, "old_soccer_ball" | "santa_hat" | "find_photo_cat");
             catalog::ITEMS.iter().rev().filter(|i| !first(i)).chain(catalog::ITEMS.iter().filter(first)).collect()
-        }, toast: None, try_on: None, snaps: vec![], rx: None, photo_count: 0, edited: None, woke: Instant::now(), moods: vec![], more: false, link: 0, polled: Instant::now(), told: None, moved: HashMap::new(), pick: None, aside, place: "head", tall: 1.0, fly: HashMap::new(), hand_at: Pos2::ZERO, salon: None, len: vec![], combed: Instant::now().checked_sub(Duration::from_secs(9999)).unwrap_or_else(Instant::now) }
+        }, toast: None, try_on: None, snaps: vec![], shots: HashMap::new(), big: None, rx: None, photo_count: 0, edited: None, woke: Instant::now(), moods: vec![], more: false, link: 0, polled: Instant::now(), told: None, moved: HashMap::new(), pick: None, aside, place: "head", tall: 1.0, fly: HashMap::new(), hand_at: Pos2::ZERO, salon: None, len: vec![], combed: Instant::now().checked_sub(Duration::from_secs(9999)).unwrap_or_else(Instant::now) }
     }
     fn ask(&mut self, c: Cmd) {
         if !win::send(&c) {
@@ -1042,6 +1066,111 @@ impl House {
         });
     }
 
+    /// Everything he's caught, newest first.
+    fn kills(&mut self, ui: &mut Ui) {
+        // a few pictures at a time
+        let want: Vec<String> = self.s.kills.iter().rev().map(|k| k.pic.clone()).filter(|p| !self.shots.contains_key(p)).take(4).collect();
+        for f in &want {
+            let pic = photos::load(&photos::Src::File(save::kills().join(f)), 520).ok();
+            let t = pic.map(|p| ui.ctx().load_texture(f.as_str(), ColorImage::from_rgba_unmultiplied([p.w as usize, p.h as usize], &p.rgba), TextureOptions::LINEAR));
+            self.shots.insert(f.clone(), t);
+        }
+        if !want.is_empty() {
+            ui.ctx().request_repaint();
+        }
+        let n = self.s.kills.len();
+        if let Some(i) = self.big.filter(|i| *i < n) {
+            return self.kill(ui, i);
+        }
+        ui.horizontal(|ui| {
+            ui.label(bold("Kills", 25.0));
+            ui.add_space(4.0);
+            let mut by: Vec<(usize, &str)> = crate::wild::KINDS.iter().map(|k| (self.s.kills.iter().filter(|x| x.id == k.id).count(), k.name)).filter(|x| x.0 > 0).collect();
+            by.sort_by(|a, b| b.0.cmp(&a.0));
+            ui.label(soft(by.iter().map(|(n, name)| format!("{name} {n}")).collect::<Vec<_>>().join("   ")));
+        });
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let gap = 12.0;
+            let cols = ((ui.available_width() + gap - 10.0) / 222.0).floor().max(2.0) as usize;
+            let w = (ui.available_width() - 10.0 - gap * (cols - 1) as f32) / cols as f32;
+            let h = w * 0.8 + 34.0;
+            let rows = n.div_ceil(cols);
+            let (all, _) = ui.allocate_exact_size(vec2(w * cols as f32 + gap * (cols - 1) as f32, rows as f32 * (h + gap)), Sense::hover());
+            for k in 0..n {
+                let i = n - 1 - k;
+                let r = Rect::from_min_size(all.min + vec2((k % cols) as f32 * (w + gap), (k / cols) as f32 * (h + gap)), vec2(w, h));
+                if !ui.is_rect_visible(r) {
+                    continue;
+                }
+                let kill = &self.s.kills[i];
+                let q = ui.interact(r, Id::new(("kill", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+                let p = ui.painter();
+                let r = if q.hovered() { r.translate(vec2(0.0, -2.0)) } else { r };
+                p.rect_filled(r, 12, CARD);
+                p.rect_stroke(r, 12, Stroke::new(1.0_f32, if q.hovered() { TAN } else { LINE }), StrokeKind::Inside);
+                let pic = Rect::from_min_size(r.min + vec2(6.0, 6.0), vec2(w - 12.0, w * 0.8 - 10.0));
+                if let Some(Some(t)) = self.shots.get(&kill.pic) {
+                    Image::new((t.id(), t.size_vec2())).corner_radius(8).paint_at(ui, pic);
+                } else {
+                    p.rect_filled(pic, 8, DIM);
+                }
+                let p = ui.painter();
+                let base = r.left_bottom() + vec2(10.0, -16.0);
+                p.text(base, Align2::LEFT_CENTER, crate::wild::get(&kill.id).map_or("Something", |k| k.name), FontId::new(15.0, FontFamily::Name("bold".into())), INK);
+                p.text(r.right_bottom() + vec2(-10.0, -16.0), Align2::RIGHT_CENTER, date(&kill.day), FontId::proportional(13.0), SOFT);
+                if q.clicked() {
+                    self.big = Some(i);
+                }
+            }
+        });
+    }
+    /// One of them, as big as it goes.
+    fn kill(&mut self, ui: &mut Ui, i: usize) {
+        let k = self.s.kills[i].clone();
+        let n = self.s.kills.len();
+        let mut to = Some(i);
+        ui.horizontal(|ui| {
+            if ui.button("Back").clicked() {
+                to = None;
+            }
+            ui.add_space(6.0);
+            ui.label(bold(crate::wild::get(&k.id).map_or("Something", |k| k.name), 25.0));
+            ui.label(soft(format!("{} at {}:{:02}", date(&k.day), k.at / 60, k.at % 60)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(8.0);
+                if ui.add_enabled(i > 0, Button::new("Older")).clicked() {
+                    to = Some(i - 1);
+                }
+                if ui.add_enabled(i + 1 < n, Button::new("Newer")).clicked() {
+                    to = Some(i + 1);
+                }
+            });
+        });
+        let room = ui.available_size() - vec2(10.0, 10.0);
+        let w = room.x.min(room.y * 1.25);
+        let (r, q) = ui.allocate_exact_size(vec2(room.x, w * 0.8), Sense::click());
+        if let Some(Some(t)) = self.shots.get(&k.pic) {
+            Image::new((t.id(), t.size_vec2())).corner_radius(14).paint_at(ui, Rect::from_center_size(r.center(), vec2(w, w * 0.8)));
+        } else {
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, "The picture's missing", FontId::proportional(15.0), SOFT);
+        }
+        ui.input(|k| {
+            if k.key_pressed(Key::Escape) {
+                to = None;
+            }
+            if k.key_pressed(Key::ArrowRight) && i > 0 {
+                to = Some(i - 1);
+            }
+            if k.key_pressed(Key::ArrowLeft) && i + 1 < n {
+                to = Some(i + 1);
+            }
+        });
+        if q.clicked() {
+            to = None;
+        }
+        self.big = to;
+    }
+
     /// Only while developing: what he can bring, and the folder it comes from.
     fn dev_album(&mut self, ui: &mut Ui) {
         if self.rx.is_none() {
@@ -1206,6 +1335,8 @@ impl House {
                 }
                 switch(ui, &mut s.autostart, "There when you start up", "Waiting for you when the computer turns on");
                 if self.more {
+                    switch(ui, &mut s.wild, "Wild animals", "Now and then one wanders in, and he hunts it. There is cartoon blood");
+                    switch(ui, &mut s.surprises, "Surprises", "Sam can send an animal or a photo to everybody's Levi at once");
                     switch(ui, &mut s.presents, "Bring me things", "Toys, and odd things he's found");
                     switch(ui, &mut s.hide_fullscreen, "Hide for films and games", "He slips away when something fills the screen");
                     switch(ui, &mut s.thief, "Cursor thief", "Now and then he runs off with your pointer. Shake it to get it back");
@@ -1342,6 +1473,10 @@ impl eframe::App for House {
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.y = 4.0;
             for (t, n) in TABS {
+                // nobody mentions it until there's been one
+                if t == Tab::Kills && self.s.kills.is_empty() {
+                    continue;
+                }
                 let (r, q) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
                 let on = self.tab == t;
                 let p = ui.painter();
@@ -1359,6 +1494,7 @@ impl eframe::App for House {
                 match t {
                     Tab::Settings => gear(p, c, 11.5, Color32::from_rgb(134, 125, 118), if on { CARD } else { Color32::from_rgb(238, 231, 217) }),
                     Tab::Salon => salon::icon(p, c),
+                    Tab::Kills => bone(p, c),
                     Tab::Shop => {
                         p.circle_filled(c, 12.0, Color32::from_rgb(214, 152, 32));
                         p.circle_filled(c - vec2(0.0, 0.8), 10.0, Color32::from_rgb(249, 200, 74));
@@ -1388,6 +1524,7 @@ impl eframe::App for House {
                 Tab::Salon => self.salon(ui),
                 Tab::Shop => self.shop(ui),
                 Tab::Album => self.album(ui),
+                Tab::Kills => self.kills(ui),
                 Tab::Settings => self.settings(ui),
             }
         }).response.rect;

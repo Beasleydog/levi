@@ -7,6 +7,7 @@ use crate::render::{cam, Q};
 use crate::rig::{self, b, Pose};
 use crate::save::{self, Cmd, Goal, Save, Stat};
 use crate::sound::Snd;
+use crate::wild;
 use crate::world::{Hold, Noise, Photo, World, ROPE_N, TALL};
 use glam::{Quat, Vec2, Vec3};
 use std::collections::VecDeque;
@@ -58,6 +59,11 @@ pub enum Do {
     Steal(Vec2, f32),
     /// eyes on whatever you're holding, for as long as you hold it
     Tempt(u32),
+    /// after a wild animal: freeze, sneak, run it down
+    Hunt(u32),
+    Bite(u32),
+    /// look what I got
+    Trophy(u32),
 }
 
 /// Sitting on top of a window.
@@ -102,6 +108,9 @@ pub struct Levi {
     pub perch: Option<Perch>,
     pub hiding: Option<Hiding>,
     pub mouth: Option<u32>,
+    /// the animal he's caught, while it's in his mouth
+    pub prey: Option<u32>,
+    drip: f32,
     pub pet: f32,
     rub: f32,
     rub_dir: f32,
@@ -149,6 +158,10 @@ pub struct Game {
     pub photo_in: f32,
     pub present_in: f32,
     pub no_photos: bool,
+    /// seconds until the next animal wanders in
+    pub wild_in: f32,
+    /// caught one: the app takes the picture
+    pub trophy: Option<u32>,
     /// is there anything in the album at all?
     pub has_photos: bool,
     pub dirty: bool,
@@ -166,7 +179,7 @@ fn yaw_to(from: Vec2, to: Vec2) -> f32 {
 
 impl Levi {
     pub fn new(at: Vec2) -> Levi {
-        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, peek: false, dip: 0.0, duck: 0.0, peek_dx: 0.0, perch: None, hiding: None, mouth: None, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0, grip: Grip::default(), approach: None, hide_at: at, bite_time: 0.0, jump_origin: 0.0 }
+        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, peek: false, dip: 0.0, duck: 0.0, peek_dx: 0.0, perch: None, hiding: None, mouth: None, prey: None, drip: 0.0, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0, grip: Grip::default(), approach: None, hide_at: at, bite_time: 0.0, jump_origin: 0.0 }
     }
     pub fn head(&self) -> Vec3 {
         self.body.joint(b::HEAD) + Vec3::Y * 0.2
@@ -186,7 +199,7 @@ impl Game {
             w.to_floor(Vec2::new(r.0, r.1))
         });
         let at = w.clamp(at, 0.4, TALL);
-        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None };
+        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, wild_in: 0.0, trophy: None, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None };
         g.l.parked = g.s.parked;
         if g.s.peek {
             (g.l.parked, g.l.peek, g.l.dip) = (true, true, 1.0);
@@ -195,6 +208,9 @@ impl Game {
         }
         g.photo_in = g.s.settings.photo_minutes * 60.0 * 0.25;
         g.present_in = 60.0 * 14.0;
+        // the first one comes along before long
+        let mut r = crate::world::Rng(seed.rotate_left(17) | 1);
+        g.wild_in = 60.0 * if g.s.kills.is_empty() { r.range(5.0, 9.0) } else { r.range(14.0, 40.0) };
         for o in g.s.out.clone() {
             if let Some(k) = catalog::get(&o.id) {
                 let p = g.w.clamp(Vec2::new(o.x, o.z), World::radius(k), 0.1);
@@ -231,6 +247,8 @@ impl Game {
             return "Sitting, like you asked".into();
         }
         match l.todo.front() {
+            Some(Do::Hunt(_) | Do::Bite(_)) => "Hunting",
+            Some(Do::Trophy(_)) => "Very pleased with himself",
             Some(Do::Chase(_)) | Some(Do::Pounce(..)) => "Hunting your cursor",
             Some(Do::Fetch(..)) => "Playing fetch",
             Some(Do::Eat(..)) => "Eating",
@@ -285,6 +303,12 @@ impl Game {
         self.l.todo.extend(d);
     }
     fn letgo(&mut self) {
+        if let Some(c) = self.l.prey.take().and_then(|id| self.w.beast_mut(id)) {
+            c.drop();
+            let (id, p) = (c.id, c.pos);
+            self.w.stain(id, p, 0.12);
+            self.snd.push(Snd::Squish);
+        }
         if let Some(id) = self.l.mouth.take() {
             let v = self.l.grip.release.clamp_length_max(5.0);
             if let Some(t) = self.w.get_mut(id) {
@@ -545,6 +569,9 @@ impl Game {
                 }
             }
             Cmd::PutAllAway => {
+                for id in self.w.wild.iter().filter(|c| c.is == wild::Is::Down).map(|c| c.id).collect::<Vec<_>>() {
+                    self.w.clean(id);
+                }
                 for id in self.w.things.iter().map(|t| t.id).collect::<Vec<_>>() {
                     self.put_away(id);
                 }
@@ -589,6 +616,8 @@ impl Game {
                     self.idea("photo");
                 }
             }
+            Cmd::Stray(id) => self.stray(&id),
+            Cmd::Surprise(d, what) => self.surprise(&d, &what),
             Cmd::PhotoMode => self.snap = true,
             Cmd::Quit | Cmd::Box(..) => {}
             // checks only, never on a real save
@@ -617,6 +646,7 @@ impl Game {
                 let n = |i: usize| f.get(i).and_then(|x| x.parse::<f32>().ok());
                 let at = match n(0) {
                     Some(x) => Vec2::new(x, n(1).unwrap_or(0.0)),
+                    None if f[0] == "body" => self.w.wild.iter().find(|c| c.is == wild::Is::Down).map_or(self.w.cursor, |c| self.w.to_screen(c.at())),
                     None if f[0] == "levi" => self.w.to_screen(self.l.body.joint(b::SPINE)),
                     None => self.w.find(f[0]).and_then(|i| self.w.get(i)).map_or(self.w.cursor, |t| self.w.to_screen(t.pos)),
                 };
@@ -878,7 +908,7 @@ impl Game {
     }
     /// Is he in the middle of something you started?
     fn busy(&self) -> bool {
-        self.l.held || self.l.course.is_some() || self.l.todo.iter().any(|d| matches!(d, Do::Haul(..) | Do::Leave(..) | Do::Bring(..) | Do::Bath(..) | Do::Learn(_) | Do::Hide(_) | Do::Eat(..) | Do::Stay | Do::Tug(..)))
+        self.l.held || self.l.course.is_some() || self.l.todo.iter().any(|d| matches!(d, Do::Haul(..) | Do::Leave(..) | Do::Bring(..) | Do::Bath(..) | Do::Learn(_) | Do::Hide(_) | Do::Eat(..) | Do::Stay | Do::Tug(..) | Do::Hunt(_) | Do::Bite(_) | Do::Trophy(_)) || self.l.prey.is_some())
     }
 
     // ---- every frame ----------------------------------------------------------------------------------
@@ -895,7 +925,7 @@ impl Game {
         self.l.wet = (self.l.wet - dt * 0.02).max(0.0);
         let puffed = ((0.35 - self.s.needs.energy) * 2.0).clamp(0.0, 1.0);
         let ran = self.l.body.vel.length() > 2.0;
-        let pant = if self.l.asleep || self.l.mouth.is_some() { 0.0 } else if ran { 0.8 } else { puffed * 0.7 };
+        let pant = if self.l.asleep || self.l.mouth.is_some() || self.l.prey.is_some() { 0.0 } else if ran { 0.8 } else { puffed * 0.7 };
         self.l.body.pant += (pant - self.l.body.pant) * (1.0 - (-dt * if pant > self.l.body.pant { 1.5 } else { 0.35 }).exp());
         self.bark_in -= dt;
         if let Some(c) = &mut self.l.course {
@@ -924,6 +954,7 @@ impl Game {
         } else if self.l.pet > 0.0 && !matches!(self.l.todo.front(), Some(Do::Bath(..))) {
             self.enjoy(dt);
         } else {
+            self.prowl();
             self.notice();
             if let Some(d) = self.l.todo.front().cloned() {
                 if self.act(&d, dt) {
@@ -961,7 +992,7 @@ impl Game {
             }
         }
         self.gaze(dt);
-        if self.l.mouth.is_some() {
+        if self.l.mouth.is_some() || self.l.prey.is_some() {
             self.l.body.target.jaw = self.l.body.target.jaw.max(0.28);
         }
         // Interruptions may change the desired speed abruptly. The paws and
@@ -992,7 +1023,95 @@ impl Game {
                 grip.release = (self.w.bead(t,t.bite)-before)/dt.max(1e-4);
             } else { self.l.mouth=None; }
         }
+        self.beasts(dt);
         self.happenings();
+    }
+
+    /// From the site, to everybody. Your own settings still have the last word.
+    pub fn surprise(&mut self, d: &str, what: &str) {
+        let st = &self.s.settings;
+        if !st.surprises || st.calm || self.quiet_now() || self.l.hidden {
+            return;
+        }
+        if d == "animal" {
+            if st.wild && self.w.wild.iter().filter(|c| c.alive()).count() < 3 {
+                self.stray(what);
+            }
+            return;
+        }
+        if self.l.parked || self.l.held || self.l.peek || self.l.prey.is_some() {
+            return;
+        }
+        let id = match d {
+            "photo" if st.photos => return self.command(Cmd::PhotoNow),
+            "come" => return self.come(),
+            "zoom" => "zoom",
+            "bark" => "bark",
+            "nap" => "nap",
+            "roll" => "roll",
+            _ => return,
+        };
+        self.up();
+        self.clear();
+        self.idea(id);
+    }
+    /// Something for him to chase comes in from the side.
+    pub fn stray(&mut self, id: &str) {
+        let kind = wild::get(id).unwrap_or_else(|| {
+            let mut n = self.w.rng.f() * wild::KINDS.iter().map(|k| k.often).sum::<f32>();
+            wild::KINDS.iter().find(|k| { n -= k.often; n <= 0.0 }).unwrap_or(&wild::KINDS[0])
+        });
+        let me = self.l.body.pos;
+        self.w.stray(kind, me);
+        self.wild_in = 60.0 * self.w.rng.range(25.0, 60.0);
+    }
+    /// The animals' own time: when they turn up, and the one he's holding.
+    fn beasts(&mut self, dt: f32) {
+        let st = &self.s.settings;
+        let about = !self.l.parked && !self.l.held && !self.l.hidden && self.user_away < 60.0;
+        if st.wild && !st.calm && about {
+            self.wild_in -= dt;
+            if self.wild_in <= 0.0 && !self.busy() && !self.quiet_now() && self.w.wild.is_empty() {
+                self.stray("");
+            }
+        }
+        if self.w.wild.is_empty() && self.w.stains.is_empty() {
+            return;
+        }
+        if let Some(id) = self.l.prey {
+            let (p, q) = self.l.body.mouth();
+            match self.w.beast_mut(id) {
+                Some(c) => c.carry(p, q),
+                None => self.l.prey = None,
+            }
+            // it leaves a trail
+            self.l.drip -= dt * (0.5 + self.l.body.vel.length());
+            if self.l.drip < 0.0 {
+                self.l.drip = self.w.rng.range(0.25, 0.7);
+                let r = self.w.rng.range(0.022, 0.045);
+                self.w.stain(id, Vec2::new(p.x, p.z), r);
+            }
+        }
+        let hand = self.w.hand(0.5);
+        for c in self.w.wild.iter_mut().filter(|c| c.by_hand) {
+            c.carry(hand, Quat::IDENTITY);
+        }
+        let after = match self.l.todo.front() {
+            Some(Do::Hunt(id) | Do::Bite(id)) => Some(*id),
+            Some(Do::Leap(..)) => self.l.todo.iter().find_map(|d| if let Do::Bite(id) = d { Some(*id) } else { None }),
+            _ => None,
+        };
+        let me = self.l.body.pos;
+        self.w.step_wild(dt, me, after);
+    }
+    /// An animal! Everything else can wait.
+    fn prowl(&mut self) {
+        if self.l.parked || self.l.held || self.l.peek || self.busy() {
+            return;
+        }
+        let Some(id) = self.w.wild.iter().find(|c| c.alive() && c.age > 0.9 && self.w.shows(c.pos)).map(|c| c.id) else { return };
+        self.letgo();
+        self.plan([Do::Hunt(id)]);
     }
 
     /// The small noises a dog makes going about his day.
@@ -1307,7 +1426,8 @@ impl Game {
             return;
         }
         let held = self.w.things.iter().find(|t| t.hold == Hold::Cursor && t.kind.cat != Cat::Home).map(|t| (Vec2::new(t.pos.x, t.pos.z), t.pos.y));
-        let at = l.look.or(held).or_else(|| {
+        let beast = self.w.wild.iter().find(|c| c.alive()).map(|c| (c.pos, 0.25));
+        let at = l.look.or(held).or(beast).or_else(|| {
             // the cursor, when it's moving and near enough to care about
             (self.cursor_idle < 2.5).then(|| (self.w.to_floor(self.w.cursor), 0.3)).filter(|(c, _)| c.distance(l.body.pos) < 6.0)
         });
@@ -1520,6 +1640,17 @@ impl Game {
                 self.l.body.turn(yaw, 5.0, dt).abs() < 0.08 || t > 1.5
             }
             Do::Take(id) => self.pick_toy_up(id, dt),
+            Do::Drop if self.l.prey.is_some() => {
+                stop(self);
+                let mut p = Self::reach(0.16 + 0.10 * body::smooth((t - 0.6) / 0.3));
+                p.jaw = 0.29 + 0.5 * body::smooth((t - 0.34) / 0.14);
+                self.l.body.stiff = 14.0;
+                self.l.set(p);
+                if t >= 0.46 {
+                    self.letgo();
+                }
+                t > 0.8
+            }
             Do::Drop => {
                 stop(self);
                 if let Some(id) = self.l.mouth {
@@ -1557,7 +1688,7 @@ impl Game {
             }
             Do::Fetch(id, _) => self.fetch(id, dt),
             Do::BringIt(_) => {
-                let Some(id) = self.l.mouth else { return true };
+                let Some(id) = self.l.mouth.or(self.l.prey) else { return true };
                 let to = self.beside_cursor(0.55);
                 if self.go(to, TROT * 1.25, 0.4, dt) || t > 9.0 {
                     let c = self.w.to_floor(self.w.cursor);
@@ -1660,6 +1791,14 @@ impl Game {
                 bd.leap_phase = Some(u);
                 bd.vel = (self.l.from.lerp(to,x)-me)/dt.max(0.001);
                 bd.target = Pose { neck:0.08, head_p:0.13*(u-0.5), tail:0.64, ear:0.25, ..rig::STAND };
+                if matches!(self.l.todo.get(1), Some(Do::Bite(_))) {
+                    // paws out, jaws open
+                    let k = body::ease(u / 0.5);
+                    bd.target = Pose { neck: 0.10 + 0.45 * k * u, head_p: 0.1 + 0.25 * u, jaw: 0.95 * k, ear: 0.5, tail: 0.75, chest: 0.05 - 0.10 * u, ..rig::STAND };
+                    for i in 0..2 {
+                        bd.target.foot[i] = [0.0, 0.10 * k * (1.0 - u * 0.7), 0.14 * k];
+                    }
+                }
                 if u >= 1.0 {
                     bd.land(4.0*h/flight);
                     self.snd.push(Snd::Thud);
@@ -1720,11 +1859,129 @@ impl Game {
                 }
                 false
             }
+            Do::Hunt(id) => {
+                let Some((p, v, scared, size)) = self.w.beast(id).filter(|c| c.alive()).map(|c| (c.pos, c.vel, c.is == wild::Is::Running, c.kind.thick())) else {
+                    // got away
+                    self.l.todo.extend([Do::Be(Pose { head_r: 0.4, ear: 0.2, ..rig::STAND }, 1.4)]);
+                    return true;
+                };
+                self.l.look = Some((p, 0.2));
+                let d = p.distance(me);
+                if !self.w.shows(p) && t > 1.0 {
+                    self.l.todo.extend([Do::Bark(2), Do::Be(rig::STAND, 0.6)]);
+                    return true;
+                }
+                if t < 0.65 {
+                    // what was that?
+                    stop(self);
+                    if t <= dt * 1.5 {
+                        self.snd.push(Snd::Growl);
+                        let at = self.l.head();
+                        self.w.say(at, "!", [1.0, 0.86, 0.3, 1.0]);
+                    }
+                    self.l.body.stiff = 16.0;
+                    self.l.set(Pose { ear: 0.55, tail: 0.9, neck: -0.05, wag: 0.0, ..rig::STAND });
+                    self.l.body.turn(yaw_to(me, p), 7.0, dt);
+                    return false;
+                }
+                // sneaks up while it hasn't seen him, then runs it down
+                let sneak = !scared && d > 1.9 && t < 4.5;
+                let lead = p + v * (d / RUN).min(0.6);
+                let reach = 1.0 + v.length() * 0.12;
+                if d < reach && self.l.body.turn(yaw_to(me, lead), 9.0, dt).abs() < 0.7 {
+                    if let Some(c) = self.w.beast_mut(id) {
+                        c.frozen = 1.1;
+                    }
+                    let to = p + v * 0.22;
+                    let to = to - (to - me).normalize_or_zero() * (0.40 + size * 0.5);
+                    self.l.todo.pop_front();
+                    self.l.todo.push_front(Do::Bite(id));
+                    self.l.todo.push_front(Do::Leap(to, 0.36, 0.34));
+                    self.l.t = 0.0;
+                    self.l.from = me;
+                    return false;
+                }
+                self.go(lead, if sneak { WALK * 1.25 } else { RUN * 1.32 }, 0.05, dt);
+                let g = &mut self.l.body.target;
+                if sneak {
+                    (g.hip, g.chest, g.neck, g.head_p, g.wag, g.tail) = (-0.10, -0.13, 0.42, -0.25, 0.0, 0.25);
+                } else {
+                    (g.ear, g.wag) = (0.35, 0.0);
+                }
+                t > 16.0
+            }
+            Do::Bite(id) => {
+                stop(self);
+                self.l.body.stiff = 20.0;
+                let near = self.w.beast(id).filter(|c| c.alive()).map(|c| (c.at(), c.at().xz_().distance(self.l.body.mouth().0.xz_())));
+                let Some((at, far)) = near else { return self.l.prey != Some(id) };
+                if t <= dt * 1.5 && far > 0.75 {
+                    // missed
+                    self.l.todo.pop_front();
+                    self.l.todo.push_front(Do::Hunt(id));
+                    self.l.t = 0.66;
+                    return false;
+                }
+                if let Some(c) = self.w.beast_mut(id) {
+                    c.frozen = 0.5;
+                }
+                self.l.look = Some((at.xz_(), at.y));
+                self.l.body.turn(yaw_to(me, at.xz_()), 10.0, dt);
+                self.l.set(Pose { jaw: 1.0, wag: 0.0, tail: 0.8, ..Self::reach(at.y.clamp(0.06, 0.45)) });
+                if t < 0.17 {
+                    return false;
+                }
+                let (p, q) = self.l.body.mouth();
+                if let Some(c) = self.w.beast_mut(id) {
+                    c.grab(p, q);
+                }
+                self.l.prey = Some(id);
+                self.w.bleed(id, at, 16, 2.3);
+                self.w.say(at + Vec3::Y * 0.45, "CHOMP!", [1.0, 0.25, 0.2, 1.0]);
+                self.snd.extend([Snd::Squish, Snd::Growl]);
+                let c = self.w.to_floor(self.w.cursor);
+                self.l.todo.extend([Do::Kill(1.5), Do::Trophy(id)]);
+                if self.w.rng.chance(0.65) && c.distance(me) > 0.8 {
+                    self.l.todo.push_back(Do::BringIt(0.0));
+                } else {
+                    let a = self.w.rng.range(0.0, TAU);
+                    let to = self.w.clamp(me + Vec2::from_angle(a) * 0.9, 0.5, TALL);
+                    self.l.todo.extend([Do::Go(to, WALK, 0.15), Do::Drop, Do::Be(rig::SNIFF, 1.0), Do::Be(Pose { wag: 0.8, wag_hz: 3.0, ..rig::SIT }, 4.0)]);
+                }
+                true
+            }
+            Do::Trophy(id) => {
+                // chest out, for the picture
+                stop(self);
+                let side = if self.l.body.yaw.sin() >= 0.0 { 0.55 } else { -0.55 };
+                self.l.body.turn(side, 6.0, dt);
+                self.l.look = None;
+                self.l.set(Pose { neck: -0.08, head_p: -0.10, ear: 0.1, tail: 0.85, wag: 0.55, wag_hz: 3.2, ..rig::STAND });
+                if t >= 0.95 && t - dt < 0.95 && self.l.prey == Some(id) {
+                    self.trophy = Some(id);
+                }
+                // paid once the picture's taken, so the coins aren't in it
+                if t >= 1.15 && t - dt < 1.15 && self.l.prey == Some(id) {
+                    let pay = self.w.beast(id).map_or(3, |c| c.kind.coins);
+                    self.reward(Stat::Hunt, pay);
+                    self.s.needs.fun = (self.s.needs.fun + 0.25).min(1.0);
+                }
+                t > 1.5
+            }
             Do::Kill(s) => {
                 // the squirrel is not getting away this time
                 stop(self);
                 self.l.set(Pose { neck: 0.4, ..rig::STAND });
                 self.l.body.shake_head = body::ease(t/0.16)*body::ease((s-t)/0.20);
+                if let Some(id) = self.l.prey {
+                    let at = self.l.body.mouth().0;
+                    if self.w.rng.chance(dt * 13.0) {
+                        self.w.bleed(id, at, 3, 1.9);
+                    }
+                    if self.w.rng.chance(dt * 5.0) {
+                        self.snd.push(Snd::Squish);
+                    }
+                }
                 if let Some(id) = self.l.mouth {
                     let squeak = self.w.get(id).is_some_and(|t| t.kind.does == Does::Squeak);
                     if squeak && self.w.rng.chance(dt * 2.5) {
@@ -2411,6 +2668,10 @@ impl Game {
     // ---- what now? ----------------------------------------------------------------------------------------
 
     fn think(&mut self) {
+        if self.l.prey.is_some() {
+            // still has it, and nothing left to do with it
+            return self.plan([Do::Drop, Do::Be(rig::STAND, 0.5)]);
+        }
         let st = self.s.settings.clone();
         let n = self.s.needs;
         let me = self.l.body.pos;
@@ -2748,6 +3009,56 @@ fn _keep(_: Quat) {}
 mod tests {
     use super::*;
     use crate::win::RECT;
+    #[test]
+    fn he_catches_every_sort_of_animal_and_puts_it_down() {
+        for (i, k) in wild::KINDS.iter().enumerate() {
+            let mut g = game();
+            g.w.rng.0 = 99 + i as u64 * 7;
+            g.s.needs.energy = 1.0;
+            g.stray(k.id);
+            let (mut shot, mut down) = (None, None);
+            for f in 0..60 * 45 {
+                g.update(1.0 / 60.0);
+                if let Some(id) = g.trophy.take() {
+                    assert_eq!(g.l.prey, Some(id));
+                    shot = Some(f / 60);
+                }
+                for c in &g.w.wild {
+                    assert!(c.at().is_finite() && c.stretched() < 0.25, "{} fell apart: {}", k.id, c.stretched());
+                }
+                if shot.is_some() && g.l.prey.is_none() {
+                    down = g.w.wild.iter().find(|c| c.is == wild::Is::Down).map(|c| c.id);
+                    break;
+                }
+            }
+            println!("{} caught after {shot:?} s", k.id);
+            let id = down.unwrap_or_else(|| panic!("{}: caught {shot:?}, never put down", k.id));
+            // it comes to rest, on the floor, in one piece
+            for _ in 0..60 * 7 {
+                g.update(1.0 / 60.0);
+            }
+            let c = g.w.beast(id).unwrap();
+            assert!(!c.moving() && c.stretched() < 0.04 && c.at().y < 0.2, "{}: {} {}", k.id, c.stretched(), c.at());
+            assert!(g.w.shows(c.pos));
+            assert_eq!(g.s.stats.get(&Stat::Hunt), Some(&1));
+            // a click clears it away, and the floor with it
+            g.w.clean(id);
+            for _ in 0..120 {
+                g.update(1.0 / 60.0);
+            }
+            assert!(g.w.wild.is_empty() && g.w.stains.is_empty(), "{} left a mess", k.id);
+        }
+    }
+    #[test]
+    fn he_only_watches_when_hes_been_told_to_sit() {
+        let mut g = game();
+        g.click();
+        g.stray("fox");
+        for _ in 0..60 * 30 {
+            g.update(1.0 / 60.0);
+        }
+        assert!(g.l.parked && g.l.prey.is_none() && g.w.wild.is_empty());
+    }
     fn game() -> Game {
         let mut g = Game::new(Save::default(), 11, vec![(RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, RECT { left: 0, top: 0, right: 1920, bottom: 1032 })], 150.0);
         g.s.settings.photos = false;

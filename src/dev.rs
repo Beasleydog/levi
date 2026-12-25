@@ -135,8 +135,26 @@ pub fn shot(path: &str, what: &str) {
                 let wear: Vec<_> = if n == "bandana" || n == "bow_tie" { vec![(m, tint)] } else if n == "plain" { vec![tan] } else { vec![tan, (m, tint)] };
                 snap(&format!("wear-{n}"), Pose { jaw: 0.35, tongue: 0.5, head_p: -0.10, ..SIT }, 0.35, 1450.0, 1360, 1450, -0.04, &wear, None);
             }
-            // and one trip to the salon that went wrong
+            // what he's caught
             drop(snap);
+            r.hair(&vec![170; r.lib().points()]);
+            {
+                use crate::wild::*;
+                let k = get("deer").unwrap();
+                measure(k, r.lib());
+                let b = settle(Pose { jaw: 0.29, neck: -0.08, head_p: -0.10, tail: 0.85, ear: 0.1, ..STAND }, 0.55);
+                let (at, turn) = b.mouth();
+                let c = Critter::hung(k, at, turn);
+                let mut s = levi_scene(&b, &[tan], 72);
+                c.draws(&mut s);
+                let mut skin = b.solved.skin.to_vec();
+                c.skin(&mut skin);
+                let k = 1400.0;
+                let cy = (-0.52 * cam().1 * k) as i32;
+                r.draw(RECT { left: -1300, right: 1300, top: cy - 950, bottom: cy + 1100 }, k, &s, &skin).unwrap();
+                std::fs::write(format!("{path}/hunt.png"), crate::photos::png(2600, 2050, &r.read(2600, 2050))).unwrap();
+            }
+            // and one trip to the salon that went wrong
             let hair: Vec<u8> = r.lib().bytes("levi").unwrap().0.chunks_exact(32).map(|b| {
                 let f = |k: usize| f32::from_le_bytes(b[k * 4..k * 4 + 4].try_into().unwrap());
                 let p = Vec3::new(f(0), f(1), f(2));
@@ -153,6 +171,40 @@ pub fn shot(path: &str, what: &str) {
             r.draw(RECT { left: -1000, right: 1000, top: cy - 900, bottom: cy + 900 }, k, &levi_scene(&b, &[tan], 72), &b.solved.skin).unwrap();
             std::fs::write(format!("{path}/cut.png"), crate::photos::png(2000, 1800, &r.read(2000, 1800))).unwrap();
             return;
+        }
+        // the wild animals: standing, going, going faster, in his mouth, done for. "wild fox" for one, big
+        w if w.starts_with("wild") => {
+            use crate::wild::*;
+            let one = w.strip_prefix("wild ").map(|s| s.to_string());
+            let kinds: Vec<_> = KINDS.iter().filter(|k| one.as_ref().is_none_or(|o| o == k.id)).collect();
+            let mut world = crate::world::World::new(1);
+            let cols: &[(Is, f32, f32, f32)] = if one.is_some() {
+                &[(Is::Looking, 0.0, 0.0, 0.6), (Is::Looking, 0.0, 0.0, 2.6), (Is::Ambling, 0.5, 0.2, 1.57), (Is::Running, 1.0, 0.05, 1.3), (Is::Running, 1.0, 0.3, 1.3), (Is::Running, 1.0, 0.55, 1.3), (Is::Running, 1.0, 0.8, 1.3), (Is::Held, 0.0, 0.3, 1.57), (Is::Down, 0.0, 0.3, 1.57)]
+            } else {
+                &[(Is::Looking, 0.0, 0.0, 0.6), (Is::Running, 1.0, 0.05, 1.3), (Is::Running, 1.0, 0.4, 1.3), (Is::Running, 1.0, 0.7, -1.1), (Is::Held, 0.0, 0.3, 1.57), (Is::Down, 0.0, 0.3, 1.57)]
+            };
+            let (nc, cw, ch) = if one.is_some() { (3, 533, 333) } else { (12, 133, 250) };
+            for (i, k) in kinds.iter().enumerate() {
+                measure(k, r.lib());
+                for (j, &(is, sp, ph, yaw)) in cols.iter().enumerate() {
+                    let c = Critter::sat(k, is, sp * k.run, ph, yaw);
+                    world.ppu = if one.is_some() { 100.0 } else { 100.0 };
+                    let q = c.rect(&world);
+                    let long = ((q.right - q.left) as f32 / cw as f32).max((q.bottom - q.top) as f32 / ch as f32);
+                    world.ppu = (100.0 / long * 1.1).min(1400.0);
+                    let q = c.rect(&world);
+                    let (cx, cy) = ((q.left + q.right) / 2, (q.top + q.bottom) / 2);
+                    let rect = RECT { left: cx - cw / 2, top: cy - ch / 2, right: cx - cw / 2 + cw, bottom: cy - ch / 2 + ch };
+                    let mut s = Scene::default();
+                    c.shadow(&world, &mut s);
+                    c.draws(&mut s);
+                    let mut sk = vec![];
+                    c.skin(&mut sk);
+                    r.draw(rect, world.ppu, &s, &sk).unwrap();
+                    let n = i * cols.len() + j;
+                    sheet.paste((n % nc) as u32 * cw as u32, (n / nc) as u32 * if one.is_some() { ch as u32 } else { 166 }, cw as u32, ch as u32, &r.read(cw as u32, ch as u32));
+                }
+            }
         }
         "look" => {
             for (i, yaw) in [0.0f32, 0.7, 1.57, 2.6, 0.35, -0.7].iter().enumerate() {

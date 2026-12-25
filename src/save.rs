@@ -32,10 +32,14 @@ pub struct Settings {
     pub quiet_to: f32,
     pub birthday: Option<(u32, u32)>,
     pub smooth: bool,
+    /// animals wander in, and he does what dogs do
+    pub wild: bool,
+    /// surprises sent to everybody at once: see link.rs
+    pub surprises: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { size: 150.0, energy: 0.6, mischief: 0.5, cling: 0.6, greed: 0.8, brave: 0.4, calm: false, sound: 0.5, barks: true, photos: true, photo_minutes: 45.0, presents: true, hide_fullscreen: true, autostart: false, thief: false, quiet: false, quiet_from: 22.0, quiet_to: 8.0, birthday: None, smooth: true }
+        Settings { size: 150.0, energy: 0.6, mischief: 0.5, cling: 0.6, greed: 0.8, brave: 0.4, calm: false, sound: 0.5, barks: true, photos: true, photo_minutes: 45.0, presents: true, hide_fullscreen: true, autostart: false, thief: false, quiet: false, quiet_from: 22.0, quiet_to: 8.0, birthday: None, smooth: true, wild: true, surprises: true }
     }
 }
 
@@ -76,6 +80,20 @@ pub enum Stat {
     Course,
     Nap,
     Seek,
+    Hunt,
+}
+
+/// Something he's caught, and the picture of him with it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Kill {
+    pub id: String,
+    pub day: String,
+    /// minutes since midnight
+    pub at: u32,
+    pub pic: String,
+}
+pub fn kills() -> PathBuf {
+    dir().join("kills")
 }
 
 /// One of the day's three small goals.
@@ -103,6 +121,7 @@ impl Goal {
             Stat::Bath => "Give him a bath".into(),
             Stat::Course => format!("Run the agility course {n} times"),
             Stat::Nap => "Let him have a proper nap".into(),
+            Stat::Hunt => format!("Let him catch {n} animals"),
             Stat::Seek => format!("Find him {n} times at hide and seek"),
         }
     }
@@ -122,6 +141,7 @@ pub struct Save {
     /// trick -> how well he knows it, 0..1
     pub tricks: BTreeMap<String, f32>,
     pub finds: BTreeSet<String>,
+    pub kills: Vec<Kill>,
     pub stats: BTreeMap<Stat, u32>,
     pub paid_milestones: BTreeSet<String>,
     pub fond: BTreeMap<String, f32>,
@@ -147,7 +167,7 @@ impl Default for Save {
             owned.insert(id.to_string(), n);
         }
         Save {
-            settings: Settings::default(), coins: 25, owned, out: vec![], wearing: [("collar".to_string(), 0)].into(), needs: Needs::default(), bond: 0.05, tricks: BTreeMap::new(), finds: BTreeSet::new(), stats: BTreeMap::new(), paid_milestones: BTreeSet::new(), fond: [("old_soccer_ball".to_string(), 1.0)].into(), day: String::new(), goals: vec![], today: BTreeMap::new(), played: 0, last_seen: 0, pos: None, parked: false, peek: false, best_course: None, doing: String::new(),
+            settings: Settings::default(), coins: 25, owned, out: vec![], wearing: [("collar".to_string(), 0)].into(), needs: Needs::default(), bond: 0.05, tricks: BTreeMap::new(), finds: BTreeSet::new(), kills: vec![], stats: BTreeMap::new(), paid_milestones: BTreeSet::new(), fond: [("old_soccer_ball".to_string(), 1.0)].into(), day: String::new(), goals: vec![], today: BTreeMap::new(), played: 0, last_seen: 0, pos: None, parked: false, peek: false, best_course: None, doing: String::new(),
         }
     }
 }
@@ -176,6 +196,10 @@ pub enum Cmd {
     /// his hair's been cut (true: and he'd like a shake)
     Hair(bool),
     PhotoNow,
+    /// an animal wanders in: which one, or anything
+    Stray(String),
+    /// sent from the site to everybody: see link.rs
+    Surprise(String, String),
     PhotoMode,
     /// where his toy box is on screen (left, top, right, bottom) and whose window that is
     Box([i32; 4], u32),

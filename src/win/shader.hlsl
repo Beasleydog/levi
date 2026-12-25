@@ -1,7 +1,7 @@
 // Everything 3D: skinned Levi with shell fur, toys, and the flat quads (shadows, photos, sparkles).
 cbuffer Frame : register(b0) { float4x4 vp; float4 view; float4 info; }; // info.x = pixels per unit
-cbuffer Obj : register(b1) { float4x4 model; float4 tint; float4 opt; };   // opt: skinned, shells, alpha, wet
-cbuffer Bones : register(b2) { float4 bones[120]; };
+cbuffer Obj : register(b1) { float4x4 model; float4 tint; float4 opt; };   // opt: skinned (2: with a wild animal's bones, which come after his), shells, alpha, wet
+cbuffer Bones : register(b2) { float4 bones[168]; };
 Texture2D tex : register(t0); SamplerState smp : register(s0);
 
 struct VI { float3 p : POSITION; float4 n : NORMAL; float4 c : COLOR; float4 m : MATERIAL; uint4 b : BONES; float4 w : WEIGHTS; };
@@ -32,11 +32,12 @@ VO vs(VI i, uint shell : SV_InstanceID) {
     fur = min(fur, .16 * (1 - i.m.z * step(.02, i.m.x)));
     float brow = length(float3(abs(i.p.x), i.p.yz) - float3(.072, .872, .415));
     fur = min(fur, .008 + (.26 + .16 * more) * max(0., brow - .035 - .013 * min(more, 1.)));
+    if (opt.x > 1.5) fur = i.m.x * (.030 + .044 * i.m.x);     // the wild ones aren't cut like him
     p += rn * (h + lock * .55 * step(.001, more)) * fur;
     if (opt.x > 0) {
         float3 q = 0, qn = 0;
         [unroll] for (int k = 0; k < 4; k++) {
-            uint b = i.b[k] * 3; float w = i.w[k];
+            uint b = (i.b[k] + (opt.x > 1.5 ? 33 : 0)) * 3; float w = i.w[k];
             float4 v = float4(p, 1);
             q += w * float3(dot(bones[b], v), dot(bones[b + 1], v), dot(bones[b + 2], v));
             qn += w * float3(dot(bones[b].xyz, n), dot(bones[b + 1].xyz, n), dot(bones[b + 2].xyz, n));
@@ -81,7 +82,7 @@ float4 ps(VO i) : SV_Target {
         // Neighbours lean together into curls, and some curls stick out further than others
         float grown = saturate(l - 1);
         float3 t = floor(i.rest * 23 + .35 * sin(i.rest.yzx * 61)), k = hash3(t + 17.0);
-        float3 q = i.rest * 78;
+        float3 q = i.rest * (opt.x > 1.5 ? 125 : 78);
         float a = i.h * 3.6 + k.x * 6.28;
         q += float3(cos(a), sin(a), sin(a + 1.6)) * i.h * .85;
         float3 c = floor(q), f = q - c, r = hash3(c + 91.0);
@@ -146,6 +147,11 @@ float4 qps(QO i) : SV_Target {
     else if (k == 12) { a = tex.Sample(smp, i.uv).r; }                                                           // letters
     else if (k == 13) { float2 q = abs(u) * float2(i.k.y, 1) - float2(i.k.y, 1) + .16; float d = length(max(q, 0)) + min(max(q.x, q.y), 0) - .16; a = edge(d); } // rounded card
     else if (k == 14) { float2 p = float2(u.x * (1.0 + .55 * u.y), u.y); a = edge(length(p) - .8); c += .3 * saturate(-u.x - .1); } // drop
+    else if (k == 15) { float t = floor(i.uv.x), g, r;                              // splat
+        float2 v = float2(frac(i.uv.x) * 2 - 1, u.y); g = atan2(v.y, v.x); r = length(v);
+        float d = r - (.52 + .13 * sin(g * 5 + t) + .10 * sin(g * 3 + t * 2.3) + .07 * sin(g * 9 - t * 1.7));
+        for (int j = 0; j < 4; j++) { float e = t * 1.9 + j * 1.7; d = min(d, length(v - float2(cos(e), sin(e)) * (.80 + .04 * j)) - (.07 + .025 * (j % 3))); }
+        a = edge(d); c += .30 * edge(length((v - float2(-.18, -.22)) * float2(1, 1.7)) - .12); }
     a *= i.c.a;
     return float4(saturate(c) * a, a);
 }

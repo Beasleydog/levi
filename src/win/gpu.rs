@@ -113,7 +113,7 @@ impl Renderer {
             let cbs = [
                 dynamic(std::mem::size_of::<FrameCb>(), D3D11_BIND_CONSTANT_BUFFER)?,
                 dynamic(std::mem::size_of::<ObjCb>(), D3D11_BIND_CONSTANT_BUFFER)?,
-                dynamic(120 * 16, D3D11_BIND_CONSTANT_BUFFER)?,
+                dynamic(168 * 16, D3D11_BIND_CONSTANT_BUFFER)?,
             ];
             let qvb = dynamic(QUADS * 6 * std::mem::size_of::<QuadV>(), D3D11_BIND_VERTEX_BUFFER)?;
             let mut blend = None;

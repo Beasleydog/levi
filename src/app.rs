@@ -38,6 +38,8 @@ enum On {
     Levi,
     Thing(u32),
     Photo(usize),
+    /// one he caught earlier
+    Body(u32),
 }
 
 struct App {
@@ -64,6 +66,7 @@ struct App {
     greet: Option<f32>,
     merged: Vec<u32>,
     scene: Scene,
+    skin: Vec<Mat4>,
     perch_boost: Instant,
     last_set: Option<(i32, i32)>,
     toybox: Option<([i32; 4], u32)>,
@@ -172,8 +175,9 @@ impl App {
         let away = if g.s.last_seen == 0 { 24.0 } else { now_unix().saturating_sub(g.s.last_seen) as f32 / 3600.0 };
         wins.tray(true, "Levi");
         let past = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
-        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
+        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
         a.comb();
+        crate::link::want(a.g.s.settings.surprises);
         // he rested while you were away
         let n = &mut a.g.s.needs;
         n.energy = (n.energy + away * 0.12).min(1.0);
@@ -274,6 +278,9 @@ impl App {
         if self.draw().is_err() {
             self.rebuild();
         }
+        if let Some(id) = self.g.trophy.take() {
+            self.trophy(id);
+        }
         self.save(false);
         let mut fps = self.g.fps() as f32;
         if self.over.is_some() || self.down.is_some() {
@@ -328,7 +335,8 @@ impl App {
         }
         let used: Vec<&str> = self.g.w.things.iter().map(|t| t.kind.mesh).collect();
         let worn = wearing(&self.g.s);
-        self.r.trim(|m| m == "levi" || used.contains(&m) || worn.iter().any(|w| w.0 == m) || matches!(m, "rope_knot" | "butterfly_l" | "butterfly_r" | "feather" | "bowl_kibble" | "pool_water" | "jump_bar") && !used.is_empty());
+        let beasts: Vec<&str> = self.g.w.wild.iter().map(|c| c.kind.id).collect();
+        self.r.trim(|m| beasts.iter().any(|b| m.starts_with(b)) || m == "levi" || used.contains(&m) || worn.iter().any(|w| w.0 == m) || matches!(m, "rope_knot" | "butterfly_l" | "butterfly_r" | "feather" | "bowl_kibble" | "pool_water" | "jump_bar") && !used.is_empty());
     }
 
     /// He's sitting on a window: go where it goes.
@@ -418,6 +426,69 @@ impl App {
         }
     }
 
+    /// Him with what he's caught, and the bit of your desktop he's standing on. It stays on this computer.
+    fn trophy(&mut self, id: u32) {
+        let Some(c) = self.g.w.beast(id) else { return };
+        let ppu = self.g.w.ppu;
+        let (w, h) = (520u32, 416u32);
+        let zoom = w as f32 / (2.0 * ppu);
+        let me = self.g.w.to_screen(Vec3::new(self.g.l.body.pos.x, 0.52, self.g.l.body.pos.y));
+        let (rw, rh) = ((w as f32 / zoom) as i32, (h as f32 / zoom) as i32);
+        let on = self.g.w.screen_at(me).0;
+        let left = (me.x as i32 - rw / 2).clamp(on.left, (on.right - rw).max(on.left));
+        let top = (me.y as i32 - rh / 2).clamp(on.top, (on.bottom - rh).max(on.top));
+        let seen = win::grab(RECT { left, top, right: left + rw, bottom: top + rh });
+        // drawn again, bigger, exactly over himself
+        let mut s = Scene::default();
+        for t in &self.g.w.stains {
+            t.scene(&self.g.w, &mut s);
+        }
+        for q in &mut s.under {
+            q.c *= zoom;
+            q.h *= zoom;
+        }
+        let bd = &self.g.l.body;
+        levi_draws(bd, &wearing(&self.g.s), 24, self.g.l.wet, &mut s);
+        c.draws(&mut s);
+        let mut skin = bd.solved.skin.to_vec();
+        c.skin(&mut skin);
+        let (l, t) = ((left as f32 * zoom).round() as i32, (top as f32 * zoom).round() as i32);
+        if self.r.draw(RECT { left: l, top: t, right: l + w as i32, bottom: t + h as i32 }, ppu * zoom, &s, &skin).is_err() {
+            return;
+        }
+        let mut px = self.r.read(w, h);
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let i = (y * w as usize + x) * 4;
+                let a = px[i + 3] as f32 / 255.0;
+                let back = match &seen {
+                    Some(b) => {
+                        let (u, v) = (((x as f32 + 0.5) / zoom - 0.5).clamp(0.0, rw as f32 - 1.001), ((y as f32 + 0.5) / zoom - 0.5).clamp(0.0, rh as f32 - 1.001));
+                        let (ix, iy, fu, fv) = (u as usize, v as usize, u.fract(), v.fract());
+                        let at = |x: usize, y: usize, k: usize| b[(y * rw as usize + x) * 4 + k] as f32;
+                        [0, 1, 2].map(|k| (at(ix, iy, k) * (1.0 - fu) + at(ix + 1, iy, k) * fu) * (1.0 - fv) + (at(ix, iy + 1, k) * (1.0 - fu) + at(ix + 1, iy + 1, k) * fu) * fv)
+                    }
+                    None => [250.0, 224.0, 170.0].map(|c: f32| c - 26.0 * y as f32 / h as f32),
+                };
+                for k in 0..3 {
+                    px[i + k] = (px[i + k] as f32 * a + back[k] * (1.0 - a)).round() as u8;
+                }
+                px[i + 3] = 255;
+            }
+        }
+        let now = win::clock();
+        let kind = c.kind.id;
+        let name = format!("{}-{kind}.png", now_unix());
+        self.g.snd.push(Snd::Camera);
+        self.g.s.kills.push(crate::save::Kill { id: kind.into(), day: now.3, at: now.0 as u32, pic: name.clone() });
+        self.g.dirty = true;
+        std::thread::spawn(move || {
+            let d = crate::save::kills();
+            let _ = std::fs::create_dir_all(&d);
+            let _ = std::fs::write(d.join(name), photos::png(w, h, &px));
+        });
+    }
+
     /// A big transparent picture of him as he is right now, saved next to your photos.
     fn snapshot(&mut self) {
         let ppu = 640.0;
@@ -463,6 +534,7 @@ impl App {
         let over = match thing {
             Some(t) if !him || !big(t) => Some(On::Thing(t)),
             _ if him => Some(On::Levi),
+            _ if g.w.body_at(px).is_some() => g.w.body_at(px).map(On::Body),
             _ => g.w.photo_at(px).map(On::Photo),
         };
         for (i, p) in self.g.w.photos.iter_mut().enumerate() {
@@ -480,6 +552,13 @@ impl App {
         let px = self.g.w.cursor;
         match on {
             On::Levi => self.g.pick_up(),
+            On::Body(id) => {
+                let at = self.g.w.hand(0.5);
+                if let Some(c) = self.g.w.beast_mut(id) {
+                    c.grab(at, glam::Quat::IDENTITY);
+                    c.by_hand = true;
+                }
+            }
             On::Thing(id) => {
                 let end = self.g.w.get(id).filter(|t| t.kind.does == Does::Rope).map(|t| self.g.w.rope_end(t, px));
                 if self.g.l.mouth == Some(id) && end.is_none() {
@@ -550,6 +629,17 @@ impl App {
             }
             On::Levi if self.g.l.peek => self.g.boop(),
             On::Levi => self.g.click(),
+            On::Body(id) if was => {
+                if let Some(c) = self.g.w.beast_mut(id).filter(|c| c.by_hand) {
+                    c.by_hand = false;
+                    c.drop();
+                }
+            }
+            // that's how you tidy up
+            On::Body(id) => {
+                self.g.w.clean(id);
+                self.g.snd.push(Snd::Pop);
+            }
             On::Thing(id) if was && self.boxed(id) => {
                 self.g.stow(id);
                 self.save(true);
@@ -608,8 +698,15 @@ impl App {
             Ev::Cmd(Cmd::Box(r, pid)) => self.toybox = (r[2] > r[0]).then_some((r, pid)),
             // checks only: hide without waiting for a full screen window
             Ev::Cmd(Cmd::Dev(d)) if d == "hide" && std::env::var_os("LEVI_DATA").is_some() => self.hide_until = Some(Instant::now() + Duration::from_secs(12)),
+            Ev::Cmd(Cmd::Surprise(d, what)) => {
+                // never pops up over a film, or when he's been sent away
+                if !self.veiled && self.hide_until.is_none() {
+                    self.g.surprise(&d, &what);
+                }
+            }
             Ev::Cmd(c) => {
                 if let Cmd::Settings(s) = &c {
+                    crate::link::want(s.surprises);
                     if s.autostart != self.g.s.settings.autostart {
                         win::autostart(s.autostart);
                     }
@@ -866,6 +963,12 @@ impl App {
         for p in &mut self.g.w.puffs {
             p.sprite = None;
         }
+        for c in &mut self.g.w.wild {
+            c.sprite = None;
+        }
+        for p in &mut self.g.w.stains {
+            p.sprite = None;
+        }
         self.g.l.body.motion = 1.0;
     }
 
@@ -920,13 +1023,28 @@ impl App {
                 self.g.w.thing_scene(t, &mut s);
                 rect = union(rect, self.g.w.thing_rect(t));
             }
+            let caught = self.g.l.prey.and_then(|id| self.g.w.beast(id));
+            if let Some(c) = caught {
+                rect = union(rect, c.rect(&self.g.w));
+                c.shadow(&self.g.w, &mut s);
+            }
             // nothing below the edge he's peeking over
             if self.g.l.dip > 0.0 {
                 rect.bottom = rect.bottom.min((self.g.edge() + (1.0 - self.g.l.dip) * 1.3 * ppu) as i32).max(rect.top + 2);
             }
             let shells = if ppu > 220.0 { 24 } else { 18 };
             levi_draws(bd, &worn, shells, self.g.l.wet, &mut s);
-            self.r.draw(rect, ppu, &s, &bd.solved.skin)?;
+            if let Some(c) = caught {
+                c.draws(&mut s);
+                let mut skin = std::mem::take(&mut self.skin);
+                skin.clear();
+                skin.extend(bd.solved.skin);
+                c.skin(&mut skin);
+                self.r.draw(rect, ppu, &s, &skin)?;
+                self.skin = skin;
+            } else {
+                self.r.draw(rect, ppu, &s, &bd.solved.skin)?;
+            }
             self.scene = s;
             if self.levi.is_none() {
                 self.levi = Some(self.stage.sprite()?);
@@ -976,6 +1094,46 @@ impl App {
             self.stage.put(&self.r, t.sprite.as_mut().unwrap(), at(&rect), size(&rect))?;
         }
 
+        // wild animals, and the mess he makes of them
+        for i in 0..self.g.w.wild.len() {
+            let c = &self.g.w.wild[i];
+            crate::wild::measure(c.kind, self.r.lib());
+            if self.g.l.prey == Some(c.id) || !c.stale && c.sprite.is_some() {
+                continue;
+            }
+            let rect = c.rect(&self.g.w);
+            let mut s = std::mem::take(&mut self.scene);
+            let mut skin = std::mem::take(&mut self.skin);
+            s.clear();
+            skin.clear();
+            c.shadow(&self.g.w, &mut s);
+            c.draws(&mut s);
+            c.skin(&mut skin);
+            self.r.draw(rect, ppu, &s, &skin)?;
+            (self.scene, self.skin) = (s, skin);
+            let c = &mut self.g.w.wild[i];
+            c.stale = false;
+            if c.sprite.is_none() {
+                c.sprite = Some(self.stage.sprite()?);
+            }
+            self.stage.put(&self.r, c.sprite.as_mut().unwrap(), at(&rect), size(&rect))?;
+        }
+        for i in 0..self.g.w.stains.len() {
+            if !self.g.w.stains[i].due() && self.g.w.stains[i].sprite.is_some() {
+                continue;
+            }
+            let mut s = std::mem::take(&mut self.scene);
+            s.clear();
+            let rect = self.g.w.stains[i].scene(&self.g.w, &mut s);
+            self.r.draw(rect, ppu, &s, &[])?;
+            self.scene = s;
+            let p = &mut self.g.w.stains[i];
+            if p.sprite.is_none() {
+                p.sprite = Some(self.stage.sprite()?);
+            }
+            self.stage.put(&self.r, p.sprite.as_mut().unwrap(), at(&rect), size(&rect))?;
+        }
+
         // photos
         for i in 0..self.g.w.photos.len() {
             let p = &self.g.w.photos[i];
@@ -1020,6 +1178,18 @@ impl App {
             let tag = 1 << 40 | p.tex as u64;
             if let Some(s) = &mut p.sprite {
                 list.push((-1e6 + n as f32, tag, s));
+            }
+        }
+        for p in &mut self.g.w.stains {
+            if let Some(s) = &mut p.sprite {
+                list.push((-1e5, 5 << 40 | p.id as u64, s));
+            }
+        }
+        let prey = self.g.l.prey;
+        for c in &mut self.g.w.wild {
+            let z = if c.by_hand { 1e5 } else { c.at().z - if c.alive() { 0.0 } else { 0.12 } };
+            if let (false, Some(s)) = (prey == Some(c.id), &mut c.sprite) {
+                list.push((z, 6 << 40 | c.id as u64, s));
             }
         }
         for t in &mut self.g.w.things {
