@@ -5,9 +5,9 @@ set -eu
 cd "$(dirname "$0")/.."
 KEY=${LEVI_KEY:-../../remoteserverstuff/oracle.key}; TO=ubuntu@129.213.114.218
 S="-o BatchMode=yes -o StrictHostKeyChecking=yes -i $KEY"
-node --check server/server.js
+node --check server/server.js; node --check server/pics.js
 (cd server && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
-mkdir -p art/out; tar -cf art/out/deploy.tar server/server.js server/sam.html server/package.json server/package-lock.json server/node_modules server/levi.service site
+mkdir -p art/out; tar -cf art/out/deploy.tar server/server.js server/pics.js server/sam.html server/package.json server/package-lock.json server/node_modules server/levi.service site
 at=$(ssh $S $TO 'umask 077; mkdir -p ~/.cache; mktemp -d ~/.cache/levi-deploy.XXXXXXXX')
 case "$at" in /home/ubuntu/.cache/levi-deploy.*) ;; *) echo "no room to unpack"; exit 1;; esac
 scp -q $S art/out/deploy.tar "$TO:$at/app.tar"

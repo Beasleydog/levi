@@ -1044,6 +1044,8 @@ impl Game {
         }
         let id = match d {
             "photo" if st.photos => return self.command(Cmd::PhotoNow),
+            // already here and waiting off the side
+            "image" if st.photos => "photo",
             "come" => return self.come(),
             "zoom" => "zoom",
             "bark" => "bark",
@@ -2589,12 +2591,15 @@ impl Game {
         bd.target = Pose { head_p: 0.05 + 0.1 * tugging, ..rig::PULL };
         // he has it by the near top corner; the rest drags behind
         let m = self.w.to_screen(self.l.body.mouth().0);
+        let floor = self.w.screen_at(m).1.bottom as f32;
         let p = &mut self.w.photos[i];
         let rot = side * (0.10 + 0.05 * tugging);
         p.spin = (rot - p.rot) * 4.0;
         p.rot += (rot - p.rot) * (1.0 - (-dt * 6.0).exp());
         let corner = Vec2::from_angle(p.rot).rotate(Vec2::new(-side * half.x, -half.y * 0.35));
         p.c = m - corner + Vec2::new(side * 4.0, 0.0);
+        // none of it hangs off the bottom
+        p.c.y = p.c.y.min(floor - half.y);
         p.dirty = true;
         if (self.l.body.pos.x - to_x) * side < 0.0 || self.l.t > 30.0 {
             p.hauled = false;

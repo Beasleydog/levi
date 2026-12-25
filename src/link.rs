@@ -26,6 +26,8 @@ pub fn heard(s: &str) -> Option<Cmd> {
     let what = v["what"].as_str().unwrap_or("");
     Some(match v["do"].as_str()? {
         "animal" if what.is_empty() || crate::wild::get(what).is_some() => Cmd::Surprise("animal".into(), what.into()),
+        // the picture's name on the site, never an address
+        "image" if what.len() == 32 && what.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => Cmd::Surprise("image".into(), what.into()),
         d @ ("photo" | "zoom" | "bark" | "come" | "nap" | "roll") => Cmd::Surprise(d.into(), String::new()),
         _ => return None,
     })
@@ -86,7 +88,8 @@ mod tests {
     fn it_only_does_what_its_allowed_to() {
         assert!(matches!(heard(r#"{"do":"animal","what":"deer"}"#), Some(Cmd::Surprise(a, b)) if a == "animal" && b == "deer"));
         assert!(heard(r#"{"do":"animal","what":""}"#).is_some());
-        for bad in [r#"{"do":"animal","what":"../x"}"#, r#"{"do":"quit"}"#, r#""Quit""#, r#"{"Dev":"coins 5"}"#, "", "{}", r#"{"do":5}"#] {
+        assert!(matches!(heard(r#"{"do":"image","what":"0123456789abcdef0123456789abcdef"}"#), Some(Cmd::Surprise(a, _)) if a == "image"));
+        for bad in [r#"{"do":"image","what":"https://example.com/cat.png"}"#, r#"{"do":"image","what":"../../../../../../../../../../../x"}"#, r#"{"do":"image"}"#, r#"{"do":"animal","what":"../x"}"#, r#"{"do":"quit"}"#, r#""Quit""#, r#"{"Dev":"coins 5"}"#, "", "{}", r#"{"do":5}"#] {
             assert!(heard(bad).is_none(), "{bad}");
         }
     }

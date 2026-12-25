@@ -119,8 +119,14 @@ pub struct Photo {
 }
 
 impl Photo {
-    /// half size of the white card
+    pub fn bare(&self) -> bool {
+        self.path == crate::photos::Src::Sent
+    }
+    /// half size of the white card, or of the picture if it hasn't got one
     pub fn half(&self) -> Vec2 {
+        if self.bare() {
+            return self.size * 0.5;
+        }
         self.size * 0.5 + Vec2::new(9.0, 9.0) + Vec2::new(0.0, 8.0)
     }
 }

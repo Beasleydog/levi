@@ -16,6 +16,8 @@ static PACK: &[u8] = include_bytes!("../assets/album.pack");
 pub enum Src {
     File(PathBuf),
     Baked(usize),
+    /// one that came down the line, shown without a frame
+    Sent,
 }
 
 /// The album being put together (dev builds only).
@@ -72,6 +74,8 @@ pub fn bark() -> Option<Vec<u8>> {
 pub fn load(src: &Src, long: u32) -> Result<Picture> {
     match src {
         Src::File(p) => decode(Err(p), long),
+        // there is no file to go back to
+        Src::Sent => decode(Ok(&[]), long),
         Src::Baked(i) => decode(Ok(entries(PACK)[*i].1), long),
     }
 }

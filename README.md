@@ -21,7 +21,7 @@ The Mac app isn't signed, so the first time macOS refuses to open it. Go to Syst
 
 ## What he uses the internet for
 
-He keeps one line open to levi.samschneider.dev and only listens on it. It can ask him for a short list of things (an animal, a photo from his own album, zoomies and so on) and tell him there's an update. The line is always on; Settings has a switch for updates. The site can't see your screen or files. Like any website it can see the address you connect from.
+He keeps one line open to levi.samschneider.dev and only listens on it. It can ask him for a short list of things (an animal, a photo from his own album, a picture kept on that site, zoomies and so on) and tell him there's an update. The line is always on; Settings has a switch for updates. The site can't see your screen or files. Like any website it can see the address you connect from.
 
 ## Sending out a new version
 
@@ -30,7 +30,7 @@ He keeps one line open to levi.samschneider.dev and only listens on it. It can a
 GitHub tests it, builds it for Windows and Mac, and gives it to the site. Running copies replace themselves the next time he's calm. Copies built by hand never update themselves, so use the one from the site. Anyone who can push to that branch, or get into the server, can put a program on everybody's computer, so keep both locked down.
 
 - `sh server/deploy.sh` updates the page and the server (it needs the server's key).
-- https://levi.samschneider.dev/sam is the control page. On the server, `node server.js --setup NAME` with the service's DATA prints a one-time link for choosing the password.
+- https://levi.samschneider.dev/sam is the control page. On the server, `node server.js --setup NAME` with the service's DATA prints a one-time link for choosing the password. It can also show everyone a picture: paste a link or upload one. The server fetches links itself and refuses private addresses, the page redraws the picture without its hidden data, and it's kept under a random name in DATA/pics.
 
 ## Building
 
@@ -71,6 +71,6 @@ Anyone who has the app can see the photos in it.
 | `src\wild.rs`, `rag.rs` | the animals, and how they flop about in his mouth |
 | `src\hair.rs`, `salon.rs` | how his hair grows and is cut |
 | `src\link.rs`, `update.rs` | the line to the site, and updating himself |
-| `server\` | the site's server and `/sam`; `python server/test.py` checks it |
+| `server\` | the site's server and `/sam`; `python server/test.py` checks it, `python art/sam.py` tries `/sam` itself with a real Levi |
 | `art\hunt.py`, `link.py`, `update.py` | more checks on a running copy |
 | `site\` | the download page. `python art/site.py`, `icons.py` and `face.py` make its pictures and the icon |

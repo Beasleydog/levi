@@ -109,6 +109,11 @@ impl Write for Hashed {
     }
 }
 
+/// Something small from the site, by its path.
+pub fn small(path: &str, most: u64) -> Option<Vec<u8>> {
+    let mut v = vec![];
+    get(&format!("{}{path}", home()), most, &mut v).map(|_| v)
+}
 /// A plain GET: no redirects, and never more than it said.
 fn get(url: &str, most: u64, out: &mut dyn Write) -> Option<()> {
     trait Pipe: Read + Write {}

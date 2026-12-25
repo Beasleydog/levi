@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 import { WebSocketServer } from "ws";
+import * as pics from "./pics.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = (k, d) => process.env[k] || path.resolve(here, d);
@@ -166,10 +167,11 @@ const read = (req) => new Promise((ok, no) => {
   req.on("error", no);
 });
 
+const shelf = pics.shelf(path.join(DATA, "pics"));
 const sent = [];
 async function admin(req, res, url) {
   if (url === "/sam" && (req.method === "GET" || req.method === "HEAD")) {
-    return send(res, 200, sam, { "Content-Type": TYPES[".html"], "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" });
+    return send(res, 200, sam, { "Content-Type": TYPES[".html"], "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" });
   }
   const me = signedIn(req);
   if (url === "/sam/who" && req.method === "POST" && !tooMany(who(req))) {
@@ -186,6 +188,14 @@ async function admin(req, res, url) {
   // only the page itself may ask
   const from = req.headers.origin;
   if (from !== (LOCAL ? `http://${req.headers.host}` : `https://${HOST}`)) return json(res, 403, { why: "Not from here" });
+  if (url === "/sam/upload" || url === "/sam/link") {
+    if (!me) { req.resume(); return json(res, 401, { why: "Sign in first." }); }
+    // the page has already redrawn it, which leaves out where it was taken and anything else hidden in the file
+    try {
+      const p = shelf.keep(await pics.body(req), url === "/sam/link" ? "link" : "up");
+      return json(res, 200, { id: p.id, url: `${LOCAL ? `http://${req.headers.host}` : `https://${HOST}`}/pic/${p.file}` });
+    } catch (e) { return json(res, 400, { why: e.why || "That didn't work." }); }
+  }
   const b = await read(req);
   if (url === "/sam/in" || url === "/sam/setup") {
     const ip = who(req), a = auth(), pass = typeof b.password === "string" ? b.password.slice(0, 200) : "";
@@ -213,12 +223,18 @@ async function admin(req, res, url) {
     sessions.delete(me);
     return json(res, 200, { ok: true }, { "Set-Cookie": "sam=; Path=/sam; Max-Age=0" });
   }
+  if (url === "/sam/fetch") {
+    try {
+      const p = await pics.pull(String(b.url || "").trim(), LOCAL && process.env.TEST_PICS);
+      return send(res, 200, p.b, { "Content-Type": p.t, "Cache-Control": "no-store" });
+    } catch (e) { return json(res, 400, { why: e.why || "Couldn't get that picture." }); }
+  }
   if (url === "/sam/do") {
     const what = typeof b.what === "string" ? b.what : "";
-    if (!(b.do === "animal" ? ANIMALS.includes(what) : DOES.includes(b.do))) return json(res, 400, { why: "He doesn't do that." });
+    if (!(b.do === "animal" ? ANIMALS.includes(what) : b.do === "image" ? shelf.find(what) : DOES.includes(b.do))) return json(res, 400, { why: "He doesn't do that." });
     if (sent[0] && Date.now() - sent[0].at < 3000) return json(res, 429, { why: "Give them a second." });
     // "anything" is picked here, so everybody gets the same one
-    const pick = b.do === "animal" ? what || ANIMALS[1 + crypto.randomInt(ANIMALS.length - 1)] : "";
+    const pick = b.do === "animal" ? what || ANIMALS[1 + crypto.randomInt(ANIMALS.length - 1)] : b.do === "image" ? what : "";
     const m = JSON.stringify({ do: b.do, what: pick });
     let n = 0;
     for (const c of line.clients) if (c.readyState === 1) { c.send(m); n++; }
@@ -239,6 +255,12 @@ const server = http.createServer(async (req, res) => {
     if (url === "/update.json") return json(res, current ? 200 : 404, current ? { build: current.build, files: current.files } : {});
     const g = /^\/get\/(\d{1,9})\/(Levi\.exe|Levi\.tar\.gz)$/.exec(url);
     if (g) return download(req, res, g[2], path.join(FILES, g[1], g[2]));
+    const pic = /^\/pic\/([0-9a-f]{32})(?:\.(?:png|jpg))?$/.exec(url);
+    if (pic) {
+      const f = shelf.find(pic[1]);
+      if (!f) return send(res, 404, "Nothing here");
+      return send(res, 200, fs.readFileSync(f), { "Content-Type": f.endsWith("png") ? "image/png" : "image/jpeg", "Cache-Control": "public, max-age=86400", "X-Robots-Tag": "noindex" });
+    }
     if (url === "/health") return send(res, 200, "ok");
     if (url === "/Levi.exe" || url === "/Levi.dmg") return download(req, res, url.slice(1));
     const f = files.get(url);

@@ -33,6 +33,9 @@ form img { width: 84px; height: 84px; margin: 0 auto; }
 form h1 { text-align: center; font-size: 28px; }
 label { display: grid; gap: 6px; font-weight: 700; }
 input { font: inherit; color: inherit; padding: 12px 14px; border-radius: 12px; border: 1px solid #b9ab99; background: #fff; width: 100%; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; display: grid; gap: 14px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; } .row input { flex: 1 1 260px; min-width: 0; } .row button { flex: 0 0 auto; }
+#show { max-width: 100%; max-height: 260px; justify-self: center; border-radius: 6px; background: repeating-conic-gradient(#ece5d8 0 25%, #fff 0 50%) 0 0 / 22px 22px; }
 .hint { color: var(--soft); margin: 0; font-size: 15px; }
 #why, #said { min-height: 1.5em; margin: 0; }
 #why, #said.bad { color: var(--red); font-weight: 700; }
@@ -58,6 +61,15 @@ li { display: flex; justify-content: space-between; gap: 12px; padding: 11px 16p
   <header><h1>Levi control</h1><button class="plain" id="out">Sign out</button></header>
   <p class="count"><b id="n">0</b> <span id="ns">running now</span></p>
   <p id="said" role="status"></p>
+  <h2>Show everyone a picture</h2>
+  <div class="card">
+    <label>Picture link <span class="row"><input type="url" id="link" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://"><button type="button" id="copy" hidden>Copy link</button></span></label>
+    <input type="file" id="file" accept="image/*" hidden>
+    <img id="show" alt="The picture that will be sent" hidden>
+    <p class="hint" id="picsaid" role="status"></p>
+    <div class="row"><button type="button" id="pick">Upload a picture</button><button type="button" class="main" id="sendpic" disabled>Send to every Levi</button></div>
+    <p class="hint">Uploading gives the picture its own link. Anyone who has the link can open it.</p>
+  </div>
   <h2>Send an animal</h2>
   <div class="grid" id="animals"></div>
   <h2>Tell every Levi</h2>
@@ -80,7 +92,7 @@ async function ask(url, body) {
     return { code: r.status, ...(await r.json()) };
   } catch { return { code: 0, why: "Can't reach the server." }; }
 }
-const name = (s) => (s.do === "animal" ? ANIMALS[s.what] : DOES[s.do]);
+const name = (s) => (s.do === "animal" ? ANIMALS[s.what] : s.do === "image" ? "Picture" : DOES[s.do]);
 const levis = (n) => `${n} ${n === 1 ? "Levi" : "Levis"}`;
 async function look() {
   clearTimeout(timer);
@@ -119,6 +131,95 @@ function row(at, list, what) {
     return b;
   }));
 }
+// ---- pictures
+let ready = null, asked = 0, typed;
+function picsaid(t, bad) { $("#picsaid").textContent = t; $("#picsaid").style.color = bad ? "var(--red)" : ""; }
+function pic(id, src) {
+  ready = id;
+  $("#sendpic").disabled = !id;
+  $("#show").hidden = !id;
+  if (id) $("#show").src = src; else $("#show").removeAttribute("src");
+}
+// redrawn here at a sensible size: any kind of picture this browser can open, without the hidden extras in the file
+async function redraw(blob) {
+  const u = URL.createObjectURL(blob), m = new Image();
+  try {
+    m.src = u;
+    try { await m.decode(); } catch { throw new Error("This browser can't open that picture."); }
+    const w = m.naturalWidth || 800, h = m.naturalHeight || 800;
+    for (let long = 1400; ; long *= 0.7) {
+      const k = Math.min(1, long / Math.max(w, h)), c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true });
+      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+      g.drawImage(m, 0, 0, c.width, c.height);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let clear = false;
+      for (let i = 3; i < d.length && !clear; i += 4) clear = d[i] < 250;
+      const out = await new Promise((ok) => c.toBlob(ok, clear ? "image/png" : "image/jpeg", 0.9));
+      if (out && out.size < 3e6) return out;
+      if (long < 300) throw new Error("That picture's too big.");
+    }
+  } finally { URL.revokeObjectURL(u); }
+}
+async function put(url, blob) {
+  const r = await fetch("/sam/" + url, { method: "POST", body: blob }), v = await r.json();
+  if (!r.ok) throw new Error(v.why || "That didn't work.");
+  return v;
+}
+async function useLink() {
+  const u = $("#link").value.trim(), me = ++asked;
+  pic(null);
+  $("#copy").hidden = true;
+  if (!u) return picsaid("");
+  const own = u.startsWith(location.origin + "/pic/") && /\/pic\/([0-9a-f]{32})(?:\.(?:png|jpg))?$/.exec(u);
+  picsaid("Getting the picture...");
+  try {
+    if (own) {
+      const r = await fetch(u);
+      if (me !== asked) return;
+      if (!r.ok) throw new Error("That picture isn't here any more.");
+      pic(own[1], u);
+      $("#copy").hidden = false;
+    } else {
+      const r = await fetch("/sam/fetch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: u }) });
+      if (!r.ok) throw new Error((await r.json()).why);
+      const v = await put("link", await redraw(await r.blob()));
+      if (me !== asked) return;
+      pic(v.id, "/pic/" + v.id);
+    }
+    picsaid("Ready to send.");
+  } catch (e) { if (me === asked) picsaid(e.message || "That didn't work.", true); }
+}
+$("#link").oninput = () => { clearTimeout(typed); asked++; pic(null); picsaid(""); typed = setTimeout(useLink, 500); };
+$("#pick").onclick = () => $("#file").click();
+$("#file").onchange = async () => {
+  const f = $("#file").files[0], me = ++asked;
+  $("#file").value = "";
+  if (!f) return;
+  clearTimeout(typed);
+  pic(null);
+  picsaid("Uploading...");
+  $("#pick").disabled = true;
+  try {
+    const v = await put("upload", await redraw(f));
+    if (me !== asked) return;
+    $("#link").value = v.url;
+    $("#copy").hidden = false;
+    pic(v.id, "/pic/" + v.id);
+    picsaid("Uploaded. This link is just for this picture.");
+  } catch (e) { if (me === asked) picsaid(e.message || "That didn't work.", true); } finally { $("#pick").disabled = false; }
+};
+$("#copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#link").value); picsaid("Copied."); } catch { $("#link").select(); picsaid("Press Ctrl+C to copy it."); }
+};
+$("#sendpic").onclick = async () => {
+  if (!ready || busy) return;
+  busy = true;
+  $("#sendpic").disabled = true;
+  const r = await ask("do", { do: "image", what: ready });
+  picsaid(r.code === 200 ? `Picture sent to ${levis(r.n)}` : r.why || "That didn't work.", r.code !== 200);
+  look();
+  setTimeout(() => { busy = false; $("#sendpic").disabled = !ready; }, r.code === 200 ? 3100 : 600);
+};
 row("#animals", ANIMALS, (k) => ({ do: "animal", what: k }));
 row("#does", DOES, (k) => ({ do: k }));
 if (token) {

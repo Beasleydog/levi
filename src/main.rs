@@ -48,10 +48,13 @@ fn main() {
     }
     if photos::DEV && has("--bake").is_some() {
         let r = photos::bake(&photos::folder(), &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/album.pack"));
-        win::alert("Levi's album", &match r {
-            Ok(n) => format!("{n} photos baked into the album. Build the app again to ship them."),
-            Err(e) => format!("The album wasn't changed.\n\n{e}"),
-        });
+        match r {
+            Ok(n) => println!("{n} photos baked into the album. Build the app again to ship them."),
+            Err(e) => {
+                eprintln!("The album wasn't changed. {e}");
+                std::process::exit(1);
+            }
+        }
         return;
     }
     if has("--house").is_some() {
