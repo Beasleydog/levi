@@ -14,7 +14,7 @@ use std::collections::HashMap;
 #[path = "salon.rs"]
 mod salon;
 
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 use crate::win::RECT;
 
@@ -54,6 +54,7 @@ struct House {
     pic: Option<TextureHandle>,
     drawn: Instant,
     thumbs: HashMap<&'static str, TextureHandle>,
+    studio: Option<Studio>,
     todo: Vec<&'static Item>,
     toast: Option<(String, Instant)>,
     try_on: Option<&'static str>,
@@ -431,9 +432,35 @@ fn wooden_box(p: &Painter, r: Rect, lit: f32) {
     }
 }
 
+/// Takes the pictures of everything he owns on its own thread, and packs up when there's nothing left.
+struct Studio {
+    ask: Sender<&'static Item>,
+    done: Receiver<(&'static str, Option<ColorImage>)>,
+    out: usize,
+}
+impl Studio {
+    fn open(ctx: Context) -> Studio {
+        let (ask, todo) = channel::<&'static Item>();
+        let (tell, done) = channel();
+        let _ = std::thread::Builder::new().name("studio".into()).spawn(move || {
+            let Ok(mut r) = Renderer::new() else { return };
+            // clothes are easier to see on short hair
+            r.hair(&vec![crate::hair::CUT; r.lib().points()]);
+            for i in todo {
+                let img = thumb(&mut r, i);
+                if tell.send((i.id, img)).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        });
+        Studio { ask, done, out: 0 }
+    }
+}
+
 impl House {
     fn new(tab: Tab, aside: bool) -> House {
-        House { tab, shelf: Cat::Toy, s: Save::load(), seen: None, look: Instant::now(), r: Renderer::new().ok(), body: posed(rig::SIT, 0.35), turn: 0.35, drag_turn: 0.0, pic: None, drawn: Instant::now(), thumbs: HashMap::new(), todo: {
+        House { tab, shelf: Cat::Toy, s: Save::load(), seen: None, look: Instant::now(), r: Renderer::new().ok(), body: posed(rig::SIT, 0.35), turn: 0.35, drag_turn: 0.0, pic: None, drawn: Instant::now(), thumbs: HashMap::new(), studio: None, todo: {
             // the pictures down the side first
             let first = |i: &&Item| matches!(i.id, "old_soccer_ball" | "santa_hat" | "find_photo_cat");
             catalog::ITEMS.iter().rev().filter(|i| !first(i)).chain(catalog::ITEMS.iter().filter(first)).collect()
@@ -833,6 +860,39 @@ impl House {
             } else if q.clicked() {
                 self.take(i, false);
             }
+        }
+    }
+
+    /// Pictures get taken off to one side, so the window never waits for them.
+    fn pictures(&mut self, ctx: &Context) {
+        if let Some(s) = &mut self.studio {
+            loop {
+                match s.done.try_recv() {
+                    Ok((id, img)) => {
+                        s.out -= 1;
+                        if let Some(img) = img {
+                            self.thumbs.insert(id, ctx.load_texture(id, img, TextureOptions::LINEAR));
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        // it couldn't open: no use asking again
+                        self.studio = None;
+                        self.todo.clear();
+                        return;
+                    }
+                }
+            }
+        }
+        // only a couple ahead, so changing shelves changes what comes next
+        while self.studio.as_ref().is_none_or(|s| s.out < 3) {
+            let Some(i) = self.next_picture() else { break };
+            let s = self.studio.get_or_insert_with(|| Studio::open(ctx.clone()));
+            s.out += 1;
+            let _ = s.ask.send(i);
+        }
+        if self.studio.as_ref().is_some_and(|s| s.out == 0) {
+            self.studio = None;
         }
     }
 
@@ -1424,14 +1484,23 @@ impl House {
 
 impl eframe::App for House {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        let t = Instant::now();
+        self.update_in(ctx);
+        if photos::DEV && std::env::var_os("LEVI_TRACE").is_some() {
+            eprintln!("frame {:.1} {}", t.elapsed().as_secs_f32() * 1000.0, self.thumbs.len());
+        }
+    }
+}
+
+impl House {
+    fn update_in(&mut self, ctx: &Context) {
         self.refresh();
         if self.salon.is_some() && self.tab != Tab::Salon {
             self.leave_salon();
             self.combed = Instant::now().checked_sub(Duration::from_secs(9999)).unwrap_or(self.combed);
             self.turn = 0.35;
         }
-        // a few pictures at a time, so the window opens straight away
-        let next: Vec<_> = (0..4).map_while(|_| self.next_picture()).collect();
+        self.pictures(ctx);
         if let Some(r) = &mut self.r {
             if self.moods.len() < MOODS.len() {
                 if let Some(img) = mood_picture(r, self.moods.len()) {
@@ -1439,23 +1508,10 @@ impl eframe::App for House {
                 }
                 ctx.request_repaint();
             }
-            let more = !next.is_empty();
-            if more {
-                // clothes are easier to see on short hair
-                r.hair(&vec![crate::hair::CUT; r.lib().points()]);
-            } else if self.salon.is_none() && self.combed.elapsed() > Duration::from_secs(600) {
+            if self.salon.is_none() && self.combed.elapsed() > Duration::from_secs(600) {
                 self.len = crate::hair::Hair::load(r.lib().points()).len;
                 r.hair(&self.len);
                 self.combed = Instant::now();
-            }
-            for i in next {
-                if let Some(img) = thumb(r, i) {
-                    self.thumbs.insert(i.id, ctx.load_texture(i.id, img, TextureOptions::LINEAR));
-                }
-            }
-            if more {
-                r.hair(self.salon.as_ref().map_or(&self.len, |s| &s.hair.len));
-                ctx.request_repaint();
             } else if !matches!(self.tab, Tab::Levi | Tab::Closet | Tab::Salon) {
                 r.trim(|_| false);
             }
