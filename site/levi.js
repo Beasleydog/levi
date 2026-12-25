@@ -192,9 +192,18 @@ if (!calm.matches && "IntersectionObserver" in window) {
 
 // ---- phones and tablets can't run him
 if (here === "phone") {
-  $(".notwin").hidden = false;
-  $("[data-note]").hidden = true;
-  $(".copy").addEventListener("click", async (e) => {
-    try { await navigator.clipboard.writeText(location.href); e.target.textContent = "Copied"; } catch { e.target.textContent = location.host; }
+  // nothing to download on a phone: the tag sends the link to a computer instead
+  $$(".notwin").forEach((p) => (p.hidden = false));
+  $$("[data-note], .other").forEach((p) => (p.hidden = true));
+  $$("[data-needs]").forEach((s) => (s.innerHTML = "For Windows<br>and Mac"));
+  $$("[data-download]").forEach((a) => {
+    const [big, small] = a.children, link = location.origin + "/";
+    a.href = link; a.setAttribute("role", "button");
+    big.textContent = navigator.share ? "Send link" : "Copy link"; small.textContent = `${navigator.share ? "to" : "for"} your computer`;
+    a.addEventListener("click", async (e) => {
+      e.preventDefault();
+      if (navigator.share) return navigator.share({ title: "Levi, a desktop dog", url: link }).catch(() => {});
+      try { await navigator.clipboard.writeText(link); big.textContent = "Copied"; } catch { small.textContent = location.host; }
+    });
   });
 }

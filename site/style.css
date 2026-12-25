@@ -70,8 +70,7 @@ button { font: inherit; color: inherit; }
 .tag:focus-visible { outline: 4px solid var(--ink); outline-offset: 10px; border-radius: 50%; }
 .fine { margin: 26px auto 0; max-width: 46ch; color: var(--soft); font-size: 16px; }
 .other { margin: 22px auto 0; font-weight: 700; } .other a { color: var(--tag-deep); text-underline-offset: 4px; display: inline-block; padding: 8px 12px; }
-.notwin { margin: 18px auto 0; font-weight: 700; }
-.copy { margin-left: 6px; min-height: 44px; padding: 6px 18px; border: 2px solid var(--ink); border-radius: 99px; background: none; font-weight: 700; cursor: pointer; }
+.notwin { margin: 22px auto 0; padding: 0 var(--gut); max-width: 34ch; font-size: 19px; line-height: 1.4; }
 
 /* ---------- full-width bands, one enormous dog each ---------- */
 .band { position: relative; display: grid; align-items: center; min-height: clamp(560px, 56vw, 860px); padding: 0 var(--gut); overflow: hidden; }
