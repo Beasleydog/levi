@@ -452,6 +452,14 @@ fn stage(what: &str, ppu: f32) -> crate::brain::Game {
         "tempt" => g.w.things[0].hold = Hold::Cursor,
         "critter" => { g.w.things[0].on=8.0; g.idea("critter"); }
         "held" => g.pick_up(),
+        // a tiny screen, all of it in the picture
+        "seek" => {
+            let m = RECT { left: 0, top: 0, right: 960, bottom: 600 };
+            g.w.screens = vec![(m, m)];
+            g.l.body.pos = g.w.to_floor(Vec2::new(480.0, 420.0));
+            g.l.body.replant();
+            g.command(Cmd::Seek);
+        }
         "bath" => g.command(Cmd::Bath),
         "course" => g.command(Cmd::Course),
         "trick" => {
@@ -525,7 +533,11 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
         }
         if reel {
             // the camera drifts after him
+            if kind == "seek" {
+                eye = Vec2::new(480.0, 300.0);
+            } else {
             eye += (g.w.to_screen(Vec3::new(bd.pos.x, 0.45, bd.pos.y)) - eye) * 0.07;
+            }
             let q = RECT { left: eye.x as i32 - 480, top: eye.y as i32 - 300, right: eye.x as i32 + 480, bottom: eye.y as i32 + 300 };
             r.draw(q, g.w.ppu, &s, &bd.solved.skin).unwrap();
 
@@ -595,7 +607,14 @@ mod motion_tests {
                         let bite = if name=="tug:rope" && g.l.mouth.is_none() {crate::world::ROPE_N-1-t.hold_end} else {t.bite};
                         (t.id, g.w.bead(t,bite))
                     });
+                    let unseen = g.l.hidden;
                     g.update(dt);
+                    if unseen {
+                        // off the screen he can be anywhere he likes
+                        prev = std::array::from_fn(|j| g.l.body.joint(j));
+                        (last, rotation, planted) = ([Vec3::ZERO; N], g.l.body.solved.rot, [false; 4]);
+                        continue;
+                    }
                     if std::mem::take(&mut g.want_photo) {
                         g.add_photo(crate::photos::Src::Baked(0), 0, Vec2::new(300.0,220.0));
                     }

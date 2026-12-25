@@ -31,7 +31,7 @@ try:
     click(807,35); w=st()['wearing']; ok('all off',list(w)==['collar'],list(w)); click(903,35); w=st()['wearing']; ok('surprise me: something, all of it his',len(w)>1 and all(k in own for k in w),list(w))
     click(80,662); was=st()['settings']['size']; z=was*.7; x=192+764*.62+z*.36; y=18+236+6-z/2-z*.44
     hand((x,y,0),(x,y,0),(x,y,1),*[(x+k*6,y-k*4,1) for k in range(1,9)],(x+48,y-32,0)); click(80,153); ok('pull him bigger, leave at once: still remembered',st()['settings']['size']>was+20,(was,st()['settings']['size']))
-    click(243,436); time.sleep(.3); ok('click a trick: he does it',st()['doing'] not in('Pottering about',),st()['doing'])
+    n=st()['stats'].get('Trick',0)+sum(st()['tricks'].values()); click(243,436); click(243,436); time.sleep(9); s=st(); ok('click a trick: he learns from it',s['stats'].get('Trick',0)+sum(s['tricks'].values())>n)
     ok('both still running',p.poll() is None and q.poll() is None)
 finally:
     q.terminate(); send('Quit'); p.wait(6)

@@ -77,11 +77,21 @@ pub struct Perch {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Hiding {
-    pub hwnd: isize,
-    /// +1 peeking out to the right, -1 to the left
+    /// what's to the right of this edge shows (+1), or to the left (-1), or above it (0)
     pub side: f32,
     pub edge: f32,
     pub found: bool,
+    pub step: Seek,
+    /// seconds into this step, and how long it lasts
+    t: f32,
+    last: f32,
+    at: Vec2,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Seek {
+    Running,
+    Away,
+    Out,
 }
 
 #[derive(Default)]
@@ -137,7 +147,6 @@ pub struct Levi {
     fall_from: f32,
     grip: Grip,
     approach: Option<Vec2>,
-    hide_at: Vec2,
     bite_time: f32,
     jump_origin: f32,
 }
@@ -155,8 +164,6 @@ pub struct Game {
     pub user_away: f32,
     /// the app fills these in when he asks
     pub want_photo: bool,
-    pub want_windows: bool,
-    pub windows: Vec<(isize, crate::win::RECT)>,
     pub photo_in: f32,
     pub present_in: f32,
     pub no_photos: bool,
@@ -193,7 +200,7 @@ fn yaw_to(from: Vec2, to: Vec2) -> f32 {
 
 impl Levi {
     pub fn new(at: Vec2) -> Levi {
-        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, peek: false, dip: 0.0, duck: 0.0, peek_dx: 0.0, perch: None, hiding: None, mouth: None, prey: None, drip: 0.0, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0, grip: Grip::default(), approach: None, hide_at: at, bite_time: 0.0, jump_origin: 0.0 }
+        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, peek: false, dip: 0.0, duck: 0.0, peek_dx: 0.0, perch: None, hiding: None, mouth: None, prey: None, drip: 0.0, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0, grip: Grip::default(), approach: None, bite_time: 0.0, jump_origin: 0.0 }
     }
     pub fn head(&self) -> Vec3 {
         self.body.joint(b::HEAD) + Vec3::Y * 0.2
@@ -216,7 +223,7 @@ impl Game {
             w.to_floor(Vec2::new(r.0, r.1))
         });
         let at = w.clamp(at, 0.4, TALL);
-        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, wild_in: 0.0, trophy: None, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None, words: None, over: 0.0, asked: false, missed: false };
+        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, photo_in: 0.0, present_in: 0.0, no_photos: false, wild_in: 0.0, trophy: None, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None, words: None, over: 0.0, asked: false, missed: false };
         g.l.parked = g.s.parked;
         if g.s.peek {
             (g.l.parked, g.l.peek, g.l.dip) = (true, true, 1.0);
@@ -306,7 +313,10 @@ impl Game {
         }
         if let Some(h) = self.l.hiding.take() {
             // step out from behind whatever it was
-            self.l.approach = Some(self.w.clamp(Vec2::new(h.edge+h.side*0.45,self.l.body.pos.y),0.4,TALL));
+            let p = self.l.body.pos;
+            if h.side == 0.0 || (p.x - h.edge) * h.side < 0.4 {
+                self.l.approach = Some(self.seen(h));
+            }
         }
     }
     fn plan(&mut self, d: impl IntoIterator<Item = Do>) {
@@ -353,18 +363,18 @@ impl Game {
         let at = self.l.head();
         self.w.hearts(at, 1);
         self.s.needs.love = (self.s.needs.love + 0.01).min(1.0);
-        if !self.hint("rub", "Now rub me back and forth!", 2) {
-            self.hint("card", "Right-click me for treats and tricks!", 2);
+        if !self.hint("rub", "Now rub me back and forth!") {
+            self.hint("card", "Right-click me for treats and tricks!");
         }
         if !self.l.asleep && !self.l.parked && !self.busy() && self.l.mouth.is_none() {
             let me = self.l.body.pos;
             self.plan([Do::Face(me + Vec2::Y), Do::Be(Pose { wag: 1.0, wag_hz: 3.4, lid: 0.5, ear: -0.08, head_p: -0.15, ..rig::SIT }, 1.4)]);
         }
     }
-    /// He says it once in a while, until you've got the idea.
-    pub fn hint(&mut self, id: &str, s: &str, most: u32) -> bool {
+    /// Something you couldn't have guessed. He says it once, ever.
+    pub fn hint(&mut self, id: &str, s: &str) -> bool {
         let n = self.s.hints.entry(id.into()).or_insert(0);
-        if *n >= most || self.words.is_some() {
+        if *n > 0 || self.words.is_some() {
             return false;
         }
         *n += 1;
@@ -408,11 +418,11 @@ impl Game {
         let Some(t) = self.take_out(id, false) else { return };
         match k.does {
             Does::Rope => {
-                self.hint("rope", "Drag one end and pull!", 1);
+                self.hint("rope", "Drag one end and pull!");
                 return;
             }
             Does::Laser | Does::Wand | Does::Bubbles => {
-                self.hint("wave", "Pick it up and wave it about!", 1);
+                self.hint("wave", "Pick it up and wave it about!");
                 return;
             }
             _ if matches!(k.shape, catalog::Shape::Fixed(_)) => return,
@@ -442,14 +452,18 @@ impl Game {
     /// Sit and stay, or up you get.
     pub fn click(&mut self) {
         if let Some(h) = &mut self.l.hiding {
+            if h.step != Seek::Out {
+                return;
+            }
             if !h.found {
                 h.found = true;
                 let at = self.l.head();
                 let _ = at;
-                self.tell("You found me!");
                 self.reward(Stat::Seek, 4);
                 self.snd.push(Snd::Bark);
-                self.plan([Do::Leap(self.l.body.pos, 0.35, 0.5), Do::Spin(0.6), Do::Be(rig::BOW, 1.2)]);
+                let to = self.seen(*self.l.hiding.as_ref().unwrap());
+                self.plan([Do::Leap(to, 0.35, 0.5), Do::Spin(0.6), Do::Be(rig::BOW, 1.2)]);
+                self.l.approach = None;
                 return;
             }
         }
@@ -717,8 +731,7 @@ impl Game {
             Cmd::Seek => {
                 self.up();
                 self.letgo();
-                self.want_windows = true;
-                self.plan([Do::Wait(0.15), Do::Hide(45.0)]);
+                self.plan([Do::Hide(60.0)]);
             }
             Cmd::PhotoNow => {
                 // asked for by name, so it doesn't wait for a good moment
@@ -903,7 +916,7 @@ impl Game {
                     if let Some(t) = self.w.get_mut(id) {
                         t.thrown = 0.0;
                     }
-                    self.hint("throw", "Drag it and let go to throw it!", 1);
+                    self.hint("throw", "Drag it and let go to throw it!");
                 }
             }
         }
@@ -1367,7 +1380,7 @@ impl Game {
             return false;
         }
         if let Some(h) = self.l.hiding {
-            if (px.x / self.w.ppu - h.edge) * h.side < 0.0 {
+            if if h.side == 0.0 { px.y / self.w.ppu > h.edge } else { (px.x / self.w.ppu - h.edge) * h.side < 0.0 } {
                 return false;
             }
         }
@@ -1418,7 +1431,7 @@ impl Game {
         let there = self.on_him(self.w.cursor) && self.l.pet <= 0.0 && !self.l.asleep && !self.asked;
         self.over = if there { self.over + dt } else { 0.0 };
         if self.over > 0.6 && self.over - dt <= 0.6 && self.s.stats.get(&Stat::Pet).copied().unwrap_or(0) < 2 {
-            self.hint("hover", "Rub my head!", 3);
+            self.hint("hover", "Rub my head!");
         }
     }
 
@@ -1454,7 +1467,7 @@ impl Game {
             let at = l.head();
             self.w.hearts(at, 6);
             self.reward(Stat::Pet, 1);
-            self.hint("card", "Right-click me for treats and tricks!", 2);
+            self.hint("card", "Right-click me for treats and tricks!");
             self.s.bond = (self.s.bond + 0.004).min(1.0);
         }
         if self.l.pet <= dt * 1.5 {
@@ -1484,7 +1497,7 @@ impl Game {
                 (self.l.peek, self.l.parked, self.l.idle) = (true, true, 0.0);
                 self.peek_dx();
                 self.snd.push(Snd::Click);
-                self.hint("peek", "Pull me up to get me out.", 1);
+                self.hint("peek", "Pull me up to get me out.");
             }
         }
         if self.l.peek {
@@ -2237,17 +2250,19 @@ impl Game {
                 if let Some(k) = catalog::get(id) {
                     let known = self.w.find(id);
                     let t = known.unwrap_or_else(|| self.w.spawn(k, Vec3::new(me.x, 0.3, me.y)));
+                    let mut new = false;
                     if k.cat == Cat::Find {
                         if let Some(t) = self.w.get_mut(t) {
                             t.loose = true;
                         }
                         if self.s.finds.insert(id.into()) {
                             self.dirty = true;
+                            new = true;
                         }
                     }
                     self.take(t);
                     let name = k.name;
-                    if k.cat == Cat::Find {
+                    if new {
                         self.tell(name);
                     }
                 }
@@ -2277,7 +2292,6 @@ impl Game {
                     if clean {
                         self.s.needs.clean = 1.0;
                         self.reward(Stat::Bath, 6);
-                        self.tell("Squeaky clean");
                     }
                     let out = self.w.clamp(me + Vec2::new(0.2, 1.1), 0.4, TALL);
                     self.l.pet = 0.0;
@@ -2583,7 +2597,6 @@ impl Game {
             self.l.set(if (self.w.time * 0.5).fract() < 0.5 { rig::BOW } else { Pose { wag: 0.9, ..rig::SNIFF } });
             if self.s.settings.thief && !keep && t > 1.0 && self.w.rng.chance(dt * 0.35) {
                 let to = me.lerp(self.w.random_spot(me), 0.5);
-                self.tell("Mine!");
                 self.l.todo.push_back(Do::Steal(to, 2.5));
                 return true;
             }
@@ -2691,7 +2704,6 @@ impl Game {
         }
         if !yours {
             // you let go. He won
-            self.tell("I win!");
             self.reward(Stat::Tug, 2);
             if let Some(t) = self.w.get_mut(id) {
                 t.hold = Hold::Levi;
@@ -2724,7 +2736,6 @@ impl Game {
         self.s.needs.fun = (self.s.needs.fun + dt * 0.03).min(1.0);
         if self.l.tug > 1.0 {
             self.l.mouth = None;
-            self.tell("You win!");
             self.reward(Stat::Tug, 3);
             self.l.todo.extend([Do::Be(Pose { hip: -0.05, ..rig::STAND }, 0.4), Do::Be(rig::BOW, 1.4), Do::Bark(1)]);
             return true;
@@ -2733,7 +2744,6 @@ impl Game {
             if let Some(t) = self.w.get_mut(id) {
                 t.hold = Hold::Levi;
             }
-            self.tell("I win!");
             self.reward(Stat::Tug, 2);
             self.l.todo.extend([Do::Zoom(3.0), Do::Kill(1.2), Do::BringIt(0.0)]);
             return true;
@@ -2790,58 +2800,100 @@ impl Game {
         false
     }
 
+    /// The nearest place all of him shows.
+    fn seen(&self, h: Hiding) -> Vec2 {
+        let p = self.l.body.pos;
+        if h.side == 0.0 {
+            // from under the screen he's on, not whatever's below it
+            let up = Vec2::new(p.x, h.edge / cam().0 - 0.3);
+            return self.w.clamp(up, 0.4, TALL);
+        }
+        self.w.clamp(Vec2::new(h.edge + h.side * 0.5, p.y), 0.4, TALL)
+    }
+    /// Another edge of a screen to pop out from: left, right or the bottom, anywhere along it.
+    fn nook(&mut self, not: f32) -> Hiding {
+        let ppu = self.w.ppu;
+        let mut h = Hiding { side: 1.0, edge: 0.0, found: false, step: Seek::Out, t: 0.0, last: 2.6, at: Vec2::ZERO };
+        for _ in 0..12 {
+            let k = self.w.rng.below(self.w.screens.len().max(1));
+            let me = self.l.body.pos;
+            let (m, w) = self.w.screens.get(k).copied().unwrap_or_else(|| self.w.screen_at(self.w.to_screen(Vec3::new(me.x, 0.0, me.y))));
+            let y = self.w.rng.range(w.top as f32 / ppu + TALL + 0.2, w.bottom as f32 / ppu - 0.1) / cam().0;
+            (h.side, h.edge, h.at) = match self.w.rng.below(3) {
+                0 => (1.0, m.left as f32 / ppu, Vec2::new(m.left as f32 / ppu, y)),
+                1 => (-1.0, m.right as f32 / ppu, Vec2::new(m.right as f32 / ppu, y)),
+                _ => {
+                    let e = w.bottom as f32 / ppu;
+                    (0.0, e, Vec2::new(self.w.rng.range(w.left as f32 / ppu + 0.7, w.right as f32 / ppu - 0.7), e / cam().0))
+                }
+            };
+            if h.edge != not {
+                break;
+            }
+        }
+        h
+    }
+    /// Where he stands when he's this far out of his nook: 0 not at all, 1 plenty to click on.
+    fn poke_out(h: &Hiding, out: f32) -> Vec2 {
+        let (s, c) = cam();
+        if h.side == 0.0 { h.at + Vec2::Y * (TALL + 0.1) * c / s * (1.0 - 0.8 * out) } else { h.at - Vec2::X * h.side * (0.85 - 0.95 * out) }
+    }
+
+    /// Hide and seek: off the screen he runs, then out he pops somewhere else. Too slow and he's gone again.
     fn hide(&mut self, secs: f32, dt: f32) -> bool {
         let me = self.l.body.pos;
-        if self.l.hiding.is_none() {
-            // behind a window's edge if there's a good one, else just off the screen
-            let ppu = self.w.ppu;
-            let px = self.w.to_screen(Vec3::new(me.x, 0.0, me.y));
-            let m = self.w.screen_at(px).0;
-            let mut spots: Vec<(isize, f32, f32, f32)> = vec![];
-            for &(h, r) in self.windows.iter().take(1) {
-                let (l, rr) = (r.left as f32, r.right as f32);
-                let z = ((r.bottom as f32 - 0.25 * ppu).min(m.bottom as f32 - 60.0)) / (ppu * cam().0);
-                if rr - l > 2.2 * ppu && r.bottom - r.top > (1.3 * ppu) as i32 {
-                    if rr < m.right as f32 - 1.0 * ppu {
-                        spots.push((h, 1.0, rr / ppu, z));
+        let Some(mut h) = self.l.hiding else {
+            let m = self.w.screen_at(self.w.to_screen(Vec3::new(me.x, 0.0, me.y))).0;
+            let (l, r) = (m.left as f32 / self.w.ppu, m.right as f32 / self.w.ppu);
+            let (side, edge) = if me.x - l < r - me.x { (1.0, l) } else { (-1.0, r) };
+            self.l.hiding = Some(Hiding { side, edge, found: false, step: Seek::Running, t: 0.0, last: 8.0, at: Vec2::new(edge, me.y) });
+            return false;
+        };
+        h.t += dt;
+        match h.step {
+            Seek::Running => {
+                if self.go(Vec2::new(h.edge - h.side * 1.0, h.at.y), RUN, 0.2, dt) || h.t > h.last {
+                    (h.step, h.t, h.last) = (Seek::Away, 0.0, self.w.rng.range(1.0, 2.2));
+                }
+            }
+            Seek::Away => {
+                self.l.hidden = true;
+                self.l.body.vel = Vec2::ZERO;
+                if h.t > h.last {
+                    h = self.nook(h.edge);
+                    // time to sit down before he shows
+                    h.t = -0.5;
+                    self.l.hidden = false;
+                    let bd = &mut self.l.body;
+                    bd.pos = Self::poke_out(&h, 0.0);
+                    bd.yaw = h.side * PI / 2.0;
+                    // from below he comes up sitting, face first
+                    if h.side == 0.0 {
+                        (bd.pose, bd.rate) = (rig::SIT, Default::default());
                     }
-                    if l > m.left as f32 + 1.0 * ppu {
-                        spots.push((h, -1.0, l / ppu, z));
+                    bd.replant();
+                    if self.l.t > secs {
+                        // you've given up. In he comes
+                        self.l.hiding = Some(h);
+                        let to = self.seen(h);
+                        self.plan([Do::Leap(to, 0.4, 0.5), Do::Bark(2)]);
+                        self.l.approach = None;
+                        return false;
                     }
                 }
             }
-            if spots.is_empty() {
-                let z = self.w.rng.range(0.45, 0.95) * (m.bottom - m.top) as f32 + m.top as f32;
-                let z = z / (ppu * cam().0);
-                spots.push((0, 1.0, m.left as f32 / ppu, z));
-                spots.push((0, -1.0, m.right as f32 / ppu, z));
+            Seek::Out => {
+                let ease = |x: f32| body::smooth(x.clamp(0.0, 1.0));
+                let out = ease(h.t / 0.4) * ease((h.last - h.t) / 0.35);
+                self.l.body.vel = ((Self::poke_out(&h, out) - me) * 10.0).clamp_length_max(3.2);
+                self.l.body.turn(h.side * PI / 2.0, 5.0, dt);
+                self.l.set(Pose { ear: 0.25 * out, head_r: 0.25 * (h.t * 2.4).sin(), wag: 0.9, tongue: 0.4 * out, jaw: 0.2 * out, ..if h.side == 0.0 { rig::SIT } else { rig::STAND } });
+                if h.t > h.last + 0.25 {
+                    (h.step, h.t, h.last) = (Seek::Away, 0.0, self.w.rng.range(0.7, 2.0));
+                }
             }
-            let (hwnd, side, edge, z) = spots[self.w.rng.below(spots.len())];
-            self.l.hiding = Some(Hiding { hwnd, side, edge, found: false });
-            self.l.hide_at = Vec2::new(edge-side*0.75,z);
-            self.w.burst(Vec3::new(me.x, 0.2, me.y), 12, Q::Glow, [0.8, 0.8, 0.86, 0.6], 0.07, 1.0);
-            self.snd.push(Snd::Pop);
-            return false;
         }
-        let h = self.l.hiding.unwrap();
-        if me.distance(self.l.hide_at)>0.62 {
-            self.go(self.l.hide_at, RUN,0.12,dt);
-            return false;
-        }
-        self.l.body.turn(h.side*PI/2.0,5.0,dt);
-        // out he peeks, and back
-        let k = (self.l.t * 0.19).fract();
-        let out = if k > 0.45 { ((k - 0.45) / 0.55 * PI).sin().powi(2) } else { 0.0 };
-        let x = h.edge - h.side * (0.75 - 0.52 * out);
-        self.l.body.vel = ((Vec2::new(x,self.l.hide_at.y)-me)*5.0).clamp_length_max(1.3);
-        self.l.set(Pose { ear: 0.2 * out, head_r: 0.25 * out * h.side, wag: 0.4, ..rig::CROUCH });
-        if self.l.t > secs {
-            self.clear();
-            let out = self.l.approach.take().unwrap_or(me);
-            self.l.todo.extend([Do::Leap(out, 0.3, 0.45), Do::Bark(2)]);
-            self.tell("Here I am!");
-            return false;
-        }
+        self.l.hiding = Some(h);
         false
     }
 
@@ -3007,8 +3059,7 @@ impl Game {
                 vec![Do::Go(to, WALK, 0.3), Do::Face(c), Do::Be(Pose { head_p: -0.2, head_r: 0.3, lid: 0.25, ..rig::SIT }, 5.0), Do::Be(rig::BEG, 1.8), Do::Be(rig::SIT, 2.0)]
             }
             "hide" => {
-                self.want_windows = true;
-                vec![Do::Wait(0.15), Do::Hide(40.0)]
+                vec![Do::Hide(22.0)]
             }
             "bark" => vec![Do::Be(Pose { ear: 0.35, head_y: 0.5, ..rig::STAND }, 0.9), Do::Bark(2), Do::Be(Pose { head_r: 0.3, ..rig::STAND }, 1.0)],
             "roll" => vec![Do::Be(rig::LIE, 0.7), Do::Roll(1.4), Do::Be(rig::BACK, 3.0), Do::Be(rig::LIE, 0.6), Do::Shake(0.7)],
@@ -3505,5 +3556,76 @@ mod edges {
         }
         eprintln!("worst wait {:.1}s: {}\nnever got ({}): {missed:#?}", worst.0, worst.1, missed.len());
         assert!(worst.0 < 2.0 && missed.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod seeking {
+    use super::*;
+    use crate::win::RECT;
+    fn game(two: bool) -> Game {
+        let s = |l: i32| (RECT { left: l, top: 0, right: l + 1920, bottom: 1080 }, RECT { left: l, top: 0, right: l + 1920, bottom: 1032 });
+        let mut save = Save::default();
+        save.settings.wild = false;
+        let mut g = Game::new(save, 7, if two { vec![s(0), s(1920)] } else { vec![s(0)] }, 150.0);
+        g.w.cursor = Vec2::new(900.0, 400.0);
+        g
+    }
+    /// Off he runs, and out he pops: somewhere new each time, and always with enough of him showing to click.
+    #[test]
+    fn pops_out_all_over_and_can_be_caught() {
+        for two in [false, true] {
+            let mut g = game(two);
+            g.command(Cmd::Seek);
+            let (mut spots, mut was, mut hit) = (vec![], Seek::Running, 0);
+            for f in 0..60 * 50 {
+                g.update(1.0 / 60.0);
+                let Some(h) = g.l.hiding else { panic!("gave up at {f}") };
+                if h.step == Seek::Running {
+                    g.pat();
+                    assert!(g.l.hiding.is_some_and(|h| !h.found), "caught before he'd hidden");
+                }
+                if h.step == Seek::Out && was == Seek::Away {
+                    spots.push((h.side as i32, h.edge as i32, h.at.x as i32, h.at.y as i32));
+                    hit = 0;
+                }
+                if h.step == Seek::Out {
+                    // anywhere on the screens that counts as him
+                    let near = g.w.to_screen(g.l.body.joint(b::CHEST));
+                    let on = (-12..=12).flat_map(|x| (-12..=12).map(move |y| Vec2::new(x as f32, y as f32) * 12.0)).filter(|d| {
+                        let p = near + *d;
+                        g.w.screens.iter().any(|(m, _)| p.x >= m.left as f32 && p.x < m.right as f32 && p.y >= 0.0 && p.y < 1080.0) && g.on_him(p)
+                    }).count();
+                    hit = hit.max(on);
+                }
+                if h.step == Seek::Away && was == Seek::Out {
+                    assert!(hit > 25, "only {hit} spots to click at {:?}", spots.last());
+                }
+                was = h.step;
+            }
+            assert!(spots.len() >= 8, "{spots:?}");
+            assert!([-1, 0, 1].iter().all(|k| spots.iter().any(|s| s.0 == *k)), "{spots:?}");
+            assert!(spots.windows(2).all(|w| w[0].1 != w[1].1), "{spots:?}");
+            println!("{spots:?}");
+            while g.l.hiding.is_some_and(|h| h.step != Seek::Out || h.t < 1.0) {
+                g.update(1.0 / 60.0);
+            }
+            g.pat();
+            assert_eq!(g.s.stats.get(&Stat::Seek), Some(&1));
+            for _ in 0..240 {
+                g.update(1.0 / 60.0);
+            }
+            assert!(g.l.hiding.is_none() && !g.l.hidden && g.w.clamp(g.l.body.pos, 0.3, TALL).distance(g.l.body.pos) < 0.15, "left out there: {:?}", g.l.body.pos);
+        }
+    }
+    /// Nobody looks for him: he comes back by himself.
+    #[test]
+    fn comes_back() {
+        let mut g = game(false);
+        g.command(Cmd::Seek);
+        for _ in 0..60 * 75 {
+            g.update(1.0 / 60.0);
+        }
+        assert!(g.l.hiding.is_none() && !g.l.hidden && g.w.clamp(g.l.body.pos, 0.3, TALL).distance(g.l.body.pos) < 0.3, "{:?}", g.l.body.pos);
     }
 }

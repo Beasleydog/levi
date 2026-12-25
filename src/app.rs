@@ -431,9 +431,6 @@ impl App {
 
     /// Fetching photos and window positions when he asks for them.
     fn errands(&mut self) {
-        if std::mem::take(&mut self.g.want_windows) {
-            self.g.windows = win::windows();
-        }
         if let Some(rx) = &self.sent_rx {
             match rx.try_recv() {
                 Ok(p) => {
@@ -830,7 +827,17 @@ impl App {
             Ev::Cmd(Cmd::Quit) | Ev::Quit => return false,
             Ev::Cmd(Cmd::Box(r, pid)) => self.toybox = (r[2] > r[0]).then_some((r, pid)),
             Ev::Cmd(Cmd::Away) => self.hide_until = self.hide_until.max(Some(Instant::now() + Duration::from_secs(4))),
-            Ev::Cmd(Cmd::Dev(d)) if d == "right" && photos::DEV => win::push(Ev::Right),
+            // right-click him, wherever he's got to by now
+            Ev::Cmd(Cmd::Dev(d)) if d == "right" && photos::DEV => {
+                let p = self.g.w.to_screen(self.g.l.body.joint(crate::rig::b::SPINE));
+                crate::pretend::slide((p.x, p.y), 0.0, false);
+                self.g.w.cursor = p;
+                self.point();
+                if self.over != Some(On::Levi) {
+                    eprintln!("right: not on him");
+                }
+                win::push(Ev::Right);
+            }
             // press a button on the card with the pretend mouse
             Ev::Cmd(Cmd::Dev(d)) if d.starts_with("tap ") && photos::DEV => {
                 match self.card.as_ref().and_then(|c| c.spot(d[4..].parse().unwrap_or(0))) {
@@ -1042,9 +1049,9 @@ impl App {
             (6 | 7, _) => {
                 let key = if cfg!(windows) { "Ctrl+Alt+L" } else { "Control+Option+L" };
                 let how = if win::hotkey() { format!("Press {key}.") } else { "Right-click my icon by the clock.".into() };
-                self.g.tell(&if id == 7 { format!("Back in an hour! Need me sooner? {how}") } else { format!("OK! Want me back? {how}") });
-                // long enough to read
-                self.hide_soon = Some((Instant::now() + Duration::from_millis(3200), Duration::from_secs(if id == 7 { 3600 } else { 3600 * 24 * 365 })));
+                // how to get him back, the first time. After that he just goes
+                let told = self.g.hint("hide", &if id == 7 { format!("Back in an hour! Need me sooner? {how}") } else { format!("OK! Want me back? {how}") });
+                self.hide_soon = Some((Instant::now() + Duration::from_millis(if told { 3200 } else { 0 }), Duration::from_secs(if id == 7 { 3600 } else { 3600 * 24 * 365 })));
             }
             (8, _) => self.unhide(),
             (9, _) => win::open_house(),
@@ -1254,11 +1261,11 @@ impl App {
             self.stage.put(&self.r, self.levi.as_mut().unwrap(), at(&rect), size(&rect))?;
             self.levi_rect = rect;
         }
-        // peeking out from behind a window
+        // hide and seek: what's past the edge of the screen doesn't show on the next one
         if let Some(l) = &mut self.levi {
             if let Some(h) = self.g.l.hiding {
-                let x = h.edge * ppu - self.levi_rect.left as f32;
-                self.stage.clip(l, Some(if h.side > 0.0 { (x, -1e4, 1e5, 1e5) } else { (-1e4, -1e4, x, 1e5) }));
+                let (x, y) = (h.edge * ppu - self.levi_rect.left as f32, h.edge * ppu - self.levi_rect.top as f32);
+                self.stage.clip(l, Some(if h.side == 0.0 { (-1e4, -1e4, 1e5, y) } else if h.side > 0.0 { (x, -1e4, 1e5, 1e5) } else { (-1e4, -1e4, x, 1e5) }));
                 self.clipped = true;
             } else if std::mem::take(&mut self.clipped) {
                 self.stage.clip(l, None);

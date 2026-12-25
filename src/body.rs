@@ -48,7 +48,7 @@ pub struct Body {
     pub yaw: f32,
     pub vel: Vec2,
     pub pose: Pose,
-    rate: [f32; POSE_LEN],
+    pub rate: [f32; POSE_LEN],
     pub target: Pose,
     /// how quickly he settles into the target pose
     pub stiff: f32,
