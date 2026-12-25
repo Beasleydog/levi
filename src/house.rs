@@ -398,6 +398,7 @@ pub fn small(r: &mut Renderer, id: &str, wear: &[(&'static str, [f32; 3])]) -> O
     let img = match id {
         "face" => face(r, rig::Pose { jaw: 0.3, tongue: 0.4, ..rig::SIT }, 0.2, 118, 0.86),
         "lie" => face(r, rig::LIE, 0.7, 300, 0.42),
+        "dig" => face(r, rig::DIG, 0.7, 300, 0.42),
         _ => match id.strip_prefix("trick:") {
             Some(t) => trick_picture(r, t),
             None => thumb(r, catalog::get(id)?),

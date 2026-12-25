@@ -153,6 +153,18 @@ float4 qps(QO i) : SV_Target {
         float d = r - (.52 + .13 * sin(g * 5 + t) + .10 * sin(g * 3 + t * 2.3) + .07 * sin(g * 9 - t * 1.7));
         for (int j = 0; j < 4; j++) { float e = t * 1.9 + j * 1.7; d = min(d, length(v - float2(cos(e), sin(e)) * (.80 + .04 * j)) - (.07 + .025 * (j % 3))); }
         a = edge(d); c += .30 * edge(length((v - float2(-.18, -.22)) * float2(1, 1.7)) - .12); }
+    else if (k == 17) { float w = floor(i.k.y / 8), pr = i.k.y - w * 8; float2 q = i.uv; float fw = max(length(ddx(q)), length(ddy(q))), f = saturate(1.6 - fw * 130); // torn cloth
+        a = 1;
+        if (w < .5) c *= 1 + f * (.17 * sin((q.x + q.y) * 200) + .05 * sin((q.x - q.y) * 260));
+        else if (w < 1.5) { float2 s = sin(q * 250); c *= 1 + f * (.14 * s.x * s.y + .06 * (s.x + s.y)); }
+        else if (w > 2.5 && w < 3.5) { float2 g = floor(q * 150); c *= 1 + (.35 + .65 * f) * .22 * (hash3(float3(g, 1)).x - .5) + .14 * (hash3(float3(floor(q * 61 + .4 * sin(q.yx * 71)), 2)).y - .5); }
+        float e = max(fw * 7, .001) * .8; float2 g = abs(frac(q * 7) * 2 - 1);
+        if (pr > 2.5) c *= lerp(1., .62, smoothstep(.5 - e, .5 + e, g.x));
+        else if (pr > 1.5) c = lerp(c, c * .35 + .62 * dot(c, float3(.4, .5, .1)) + .06, 1 - smoothstep(.42 - e, .42 + e, length(frac(q * 7 + float2(.5 * floor(frac(q.y * 3.5) * 2), 0)) * 2 - 1)));
+        else if (pr > .5) c *= lerp(1., .70, smoothstep(.5 - e, .5 + e, g.x)) * lerp(1., .70, smoothstep(.5 - e, .5 + e, g.y)); }
+    else if (k == 18) { float4 t = tex.Sample(smp, i.uv); c *= t.rgb; a = t.a; }                                  // stuffing
+    else if (k == 19) { a = tex.SampleLevel(smp, i.uv, 3).a; }                                                    // and its shadow
+    else if (k == 20) { return i.c; }                                                                            // as it comes
     a *= i.c.a;
     return float4(saturate(c) * a, a);
 }

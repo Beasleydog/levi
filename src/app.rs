@@ -41,6 +41,8 @@ enum On {
     Photo(usize),
     /// one he caught earlier
     Body(u32),
+    /// a hole he tore
+    Rip(u32),
     Card,
 }
 
@@ -67,6 +69,8 @@ struct App {
     ring: Option<(Sprite, u32)>,
     veiled: bool,
     clipped: bool,
+    /// the stuffing's texture, while there's any about
+    fluff: Option<usize>,
     photo_rx: Option<Receiver<Option<(photos::Src, photos::Picture)>>>,
     recent: Vec<photos::Src>,
     /// a picture that came down the line, on its way or here
@@ -198,7 +202,7 @@ impl App {
         let away = if g.s.last_seen == 0 { 24.0 } else { now_unix().saturating_sub(g.s.last_seen) as f32 / 3600.0 };
         wins.tray(true, "Levi. Click to open his house");
         let past = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
-        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, hide_soon: None, card: None, card_sprite: None, words: None, words_at: Vec2::ZERO, ring: None, veiled: false, clipped: false, photo_rx: None, sent_rx: None, sent: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], swap_from: None, perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
+        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, hide_soon: None, card: None, card_sprite: None, words: None, words_at: Vec2::ZERO, ring: None, veiled: false, clipped: false, fluff: None, photo_rx: None, sent_rx: None, sent: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], swap_from: None, perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
         a.comb();
         crate::link::want(true);
         crate::update::want(a.g.s.settings.updates);
@@ -638,7 +642,7 @@ impl App {
             Some(t) if !him || !big(t) => Some(On::Thing(t)),
             _ if him => Some(On::Levi),
             _ if g.w.body_at(px).is_some() => g.w.body_at(px).map(On::Body),
-            _ => g.w.photo_at(px).map(On::Photo),
+            _ => g.w.photo_at(px).map(On::Photo).or(g.w.rip_at(px).map(On::Rip)),
         };
         for (i, p) in self.g.w.photos.iter_mut().enumerate() {
             let h = over == Some(On::Photo(i));
@@ -656,7 +660,7 @@ impl App {
         let px = self.g.w.cursor;
         match on {
             On::Levi => self.g.pick_up(),
-            On::Card => {}
+            On::Card | On::Rip(_) => {}
             On::Body(id) => {
                 let at = self.g.w.hand(0.5);
                 if let Some(c) = self.g.w.beast_mut(id) {
@@ -748,6 +752,7 @@ impl App {
                     c.drop();
                 }
             }
+            On::Rip(id) => self.g.mend(id),
             // that's how you tidy up
             On::Body(id) => {
                 self.g.w.clean(id);
@@ -1061,6 +1066,7 @@ impl App {
             (22, _) => self.g.command(Cmd::Course),
             (23, _) => self.g.command(Cmd::Bath),
             (24, _) => self.g.snap = true,
+            (25, _) => self.g.command(Cmd::Dig),
             (60..=99, _) => {
                 if let Some(t) = catalog::TRICKS.get(id - 60) {
                     self.g.trick(t.id);
@@ -1178,6 +1184,11 @@ impl App {
         for p in &mut self.g.w.stains {
             p.sprite = None;
         }
+        for p in &mut self.g.w.rips {
+            p.sprites = [None, None];
+            p.stale();
+        }
+        self.fluff = None;
         self.g.l.body.motion = 1.0;
     }
 
@@ -1343,6 +1354,43 @@ impl App {
             self.stage.put(&self.r, p.sprite.as_mut().unwrap(), at(&rect), size(&rect))?;
         }
 
+        for i in 0..self.g.w.rips.len() {
+            if self.fluff.is_none() {
+                let (w, h, px) = crate::rip::sheet();
+                self.fluff = self.r.add_texture(w, h, &px);
+            }
+            let fly = self.g.w.rips[i].flying();
+            if !self.g.w.rips[i].due() && !fly {
+                continue;
+            }
+            for air in [false, true] {
+                let mut p = self.g.w.rips.remove(i);
+                if air && !fly {
+                    p.sprites[1] = None;
+                    self.g.w.rips.insert(i, p);
+                    continue;
+                }
+                let mut s = std::mem::take(&mut self.scene);
+                s.clear();
+                s.loose_tex = self.fluff.unwrap_or(usize::MAX);
+                let rect = p.scene(&self.g.w, &mut s.loose, air);
+                let ok = self.r.draw(rect, ppu, &s, &[]);
+                self.scene = s;
+                let slot = &mut p.sprites[air as usize];
+                if slot.is_none() {
+                    *slot = self.stage.sprite().ok();
+                }
+                let ok = ok.and_then(|_| slot.as_mut().map_or(Ok(()), |s| self.stage.put(&self.r, s, at(&rect), size(&rect))));
+                self.g.w.rips.insert(i, p);
+                ok?;
+            }
+        }
+        if let (true, Some(t)) = (self.g.w.rips.is_empty(), self.fluff) {
+            self.r.drop_texture(t);
+            self.fluff = None;
+            self.scene.loose = vec![];
+        }
+
         // photos
         for i in 0..self.g.w.photos.len() {
             let p = &self.g.w.photos[i];
@@ -1407,6 +1455,13 @@ impl App {
         for p in &mut self.g.w.stains {
             if let Some(s) = &mut p.sprite {
                 list.push((-1e5, 5 << 40 | p.id as u64, s));
+            }
+        }
+        for p in &mut self.g.w.rips {
+            for (k, s) in p.sprites.iter_mut().enumerate() {
+                if let Some(s) = s {
+                    list.push((if k == 0 { -2e5 } else { 9e5 }, (10 + k as u64) << 40 | p.id as u64, s));
+                }
             }
         }
         let prey = self.g.l.prey;

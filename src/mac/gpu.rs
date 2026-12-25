@@ -217,6 +217,7 @@ impl Renderer {
             e.setFragmentBytes_length_atIndex(at(&frame), size_of::<FrameCb>(), 1);
             e.setFragmentSamplerState_atIndex(Some(&self.sampler), 0);
             self.quads(&e, rect, &scene.under);
+            self.loose(&e, &scene.loose, scene.loose_tex);
             let rows = bone_rows(bones);
             e.setVertexBytes_length_atIndex(at(&rows), size_of_val(&rows), 3);
             e.setRenderPipelineState(&self.solid);
@@ -234,6 +235,16 @@ impl Renderer {
             cmd.commit();
         }
         Ok(())
+    }
+
+    unsafe fn loose(&self, e: &ProtocolObject<dyn MTLRenderCommandEncoder>, v: &[QuadV], tex: usize) {
+        let Some(tex) = self.textures.get(tex).and_then(|t| t.as_ref()).filter(|_| !v.is_empty()) else { return };
+        let Some(b) = self.dev.newBufferWithBytes_length_options(NonNull::new(v.as_ptr() as *mut c_void).unwrap(), size_of_val(v), MTLResourceOptions::empty()) else { return };
+        e.setRenderPipelineState(&self.quad);
+        e.setDepthStencilState(Some(&self.depth_off));
+        e.setVertexBuffer_offset_atIndex(Some(&b), 0, 0);
+        e.setFragmentTexture_atIndex(Some(tex), 0);
+        e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, v.len());
     }
 
     unsafe fn quads(&self, e: &ProtocolObject<dyn MTLRenderCommandEncoder>, rect: RECT, quads: &[Quad]) {

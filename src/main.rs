@@ -23,6 +23,7 @@ mod world;
 mod dev;
 mod render;
 mod rig;
+mod rip;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

@@ -460,6 +460,15 @@ fn stage(what: &str, ppu: f32) -> crate::brain::Game {
             g.l.body.replant();
             g.command(Cmd::Seek);
         }
+        // rip17: hole number 17, on a tiny screen
+        k if k.starts_with("rip") => {
+            let m = RECT { left: 0, top: 0, right: 960, bottom: 600 };
+            g.w.screens = vec![(m, m)];
+            g.l.body.pos = g.w.to_floor(Vec2::new(400.0, 400.0));
+            g.l.body.replant();
+            g.command(Cmd::Dig);
+            g.next_rip = k[3..].parse().ok();
+        }
         "bath" => g.command(Cmd::Bath),
         "course" => g.command(Cmd::Course),
         "trick" => {
@@ -489,6 +498,7 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
     let n = if reel { std::env::var("FRAMES").ok().and_then(|f| f.parse().ok()).unwrap_or(120) } else { 16 };
     let (w, h) = (400u32, 300u32);
     let mut sheet = if reel { Sheet::new(960, 600) } else { Sheet::new(1600, 1200) };
+    let mut fluff = None;
     let mut eye = g.w.to_screen(Vec3::new(g.l.body.pos.x, 0.45, g.l.body.pos.y));
     for i in 0..n {
         // Round cumulative time, so .0333 is two physics ticks, not one.
@@ -533,16 +543,45 @@ pub fn film(out: &str, what: &str, gap: f32, ppu: f32) {
         }
         if reel {
             // the camera drifts after him
-            if kind == "seek" {
+            if kind == "seek" || kind.starts_with("rip") {
                 eye = Vec2::new(480.0, 300.0);
             } else {
             eye += (g.w.to_screen(Vec3::new(bd.pos.x, 0.45, bd.pos.y)) - eye) * 0.07;
             }
             let q = RECT { left: eye.x as i32 - 480, top: eye.y as i32 - 300, right: eye.x as i32 + 480, bottom: eye.y as i32 + 300 };
-            r.draw(q, g.w.ppu, &s, &bd.solved.skin).unwrap();
-
             sheet.px.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[232, 234, 238, 255]));
-            sheet.paste(0, 0, 960, 600, &r.read(960, 600));
+            if kind.starts_with("rip") {
+                // half a white page, half wallpaper
+                for (i, p) in sheet.px.chunks_exact_mut(4).enumerate() {
+                    let (x, y) = (i % 960, i / 960);
+                    let c = if x < 480 && y > 60 { if y % 34 < 9 && x > 40 && x < 430 { [205, 210, 217] } else { [252, 252, 251] } } else { [96 - (y / 14) as u8, 140 - (y / 14) as u8, 158 - (y / 20) as u8] };
+                    p[..3].copy_from_slice(&c);
+                }
+                let tex = fluff.get_or_insert_with(|| { let (w, h, p) = crate::rip::sheet(); r.add_texture(w, h, &p).unwrap() });
+                if std::env::var("MEND").ok().and_then(|m| m.parse::<f32>().ok()).is_some_and(|m| t >= m) {
+                    g.w.rips.iter_mut().for_each(|r| { r.mend(); });
+                }
+                for air in [false, true] {
+                    if air {
+                        r.draw(q, g.w.ppu, &s, &bd.solved.skin).unwrap();
+                        sheet.paste(0, 0, 960, 600, &r.read(960, 600));
+                    }
+                    let mut rips = std::mem::take(&mut g.w.rips);
+                    for p in &mut rips {
+                        let mut s = Scene { loose_tex: *tex, ..Default::default() };
+                        let b = p.scene(&g.w, &mut s.loose, air);
+                        // the whole film frame at once, so shift it there
+                        s.loose.iter_mut().for_each(|v| v.p = [v.p[0] + (b.left - q.left) as f32, v.p[1] + (b.top - q.top) as f32]);
+                        r.draw(q, g.w.ppu, &s, &[]).unwrap();
+                        sheet.paste(0, 0, 960, 600, &r.read(960, 600));
+                    }
+                    g.w.rips = rips;
+                }
+            }
+            r.draw(q, g.w.ppu, &s, &bd.solved.skin).unwrap();
+            if !kind.starts_with("rip") {
+                sheet.paste(0, 0, 960, 600, &r.read(960, 600));
+            }
             let _ = std::fs::create_dir_all(out);
             std::fs::write(format!("{out}{i:04}.png"), crate::photos::png(960, 600, &sheet.px)).unwrap();
             continue;

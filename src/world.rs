@@ -200,6 +200,7 @@ pub struct World {
     pub photos: Vec<Photo>,
     pub wild: Vec<crate::wild::Critter>,
     pub stains: Vec<crate::wild::Stain>,
+    pub rips: Vec<crate::rip::Rip>,
     pub phys: Physics,
     pub rng: Rng,
     pub noises: Vec<Noise>,
@@ -216,7 +217,7 @@ const BEAD: f32 = 0.066;
 
 impl World {
     pub fn new(seed: u64) -> World {
-        World { ppu: 150.0, screens: vec![], things: vec![], puffs: vec![], photos: vec![], wild: vec![], stains: vec![], phys: Physics::new(), rng: Rng(seed | 1), noises: vec![], coins_popped: vec![], time: 0.0, next: 1, cursor: Vec2::ZERO, cursor_v: Vec2::ZERO, treats: vec![] }
+        World { ppu: 150.0, screens: vec![], things: vec![], puffs: vec![], photos: vec![], wild: vec![], stains: vec![], rips: vec![], phys: Physics::new(), rng: Rng(seed | 1), noises: vec![], coins_popped: vec![], time: 0.0, next: 1, cursor: Vec2::ZERO, cursor_v: Vec2::ZERO, treats: vec![] }
     }
 
     pub fn fresh(&mut self) -> u32 {
@@ -365,6 +366,10 @@ impl World {
     }
     /// He's a different size: keep things where they are on screen.
     pub fn rescale(&mut self, k: f32) {
+        for r in &mut self.rips {
+            r.at *= k;
+            r.stale();
+        }
         for t in &mut self.things {
             t.pos.x *= k;
             t.pos.z *= k;
@@ -453,6 +458,7 @@ impl World {
         self.phys.awake()
             || !self.puffs.is_empty()
             || self.wild.iter().any(|c| c.moving())
+            || self.rips.iter().any(|r| r.moving)
             || self.things.iter().any(|t| t.hold != Hold::Free || t.on > 0.0 && matches!(t.kind.does, Does::Sprinkler | Does::WindUp | Does::Drive) || t.kind.does == Does::Flutter)
             || self.photos.iter().any(|p| p.held || p.hauled || p.v.length() > 2.0 || p.rot.abs() > 0.05 && p.spin.abs() > 0.02)
     }

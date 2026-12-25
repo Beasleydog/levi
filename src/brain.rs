@@ -20,6 +20,8 @@ pub enum Do {
     Go(Vec2, f32, f32),
     GoThing(u32, f32, f32),
     Face(Vec2),
+    /// dig right through the screen here
+    Tear(Vec2),
     Take(u32),
     Drop,
     Eat(u32, f32),
@@ -171,6 +173,8 @@ pub struct Game {
     pub wild_in: f32,
     /// caught one: the app takes the picture
     pub trophy: Option<u32>,
+    /// what the next hole he tears will look like
+    pub next_rip: Option<u64>,
     /// is there anything in the album at all?
     pub has_photos: bool,
     pub dirty: bool,
@@ -223,7 +227,7 @@ impl Game {
             w.to_floor(Vec2::new(r.0, r.1))
         });
         let at = w.clamp(at, 0.4, TALL);
-        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, photo_in: 0.0, present_in: 0.0, no_photos: false, wild_in: 0.0, trophy: None, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None, words: None, over: 0.0, asked: false, missed: false };
+        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, photo_in: 0.0, present_in: 0.0, no_photos: false, wild_in: 0.0, trophy: None, next_rip: None, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None, words: None, over: 0.0, asked: false, missed: false };
         g.l.parked = g.s.parked;
         if g.s.peek {
             (g.l.parked, g.l.peek, g.l.dip) = (true, true, 1.0);
@@ -251,6 +255,9 @@ impl Game {
         self.s.parked = self.l.parked;
         self.s.peek = self.l.peek;
         self.s.doing = self.doing();
+        if crate::photos::DEV && !self.w.rips.is_empty() {
+            self.s.doing += &format!(" [{}]", self.w.rips.len());
+        }
     }
 
     pub fn doing(&self) -> String {
@@ -279,6 +286,7 @@ impl Game {
             Some(Do::Tug(..)) => "Winning at tug",
             Some(Do::Zoom(_)) => "Having the zoomies",
             Some(Do::Dig(_)) => "Digging",
+            Some(Do::Tear(_)) => "Ripping up your screen",
             Some(Do::Hide(_)) => "Hiding. You can't see him",
             Some(Do::Haul(..)) | Some(Do::Leave(..)) => "Fetching something to show you",
             Some(Do::Bath(..)) => "In the bath",
@@ -733,6 +741,17 @@ impl Game {
                 self.letgo();
                 self.plan([Do::Hide(60.0)]);
             }
+            Cmd::Dig => {
+                self.up();
+                self.letgo();
+                // two's plenty: the older one's mended to make room
+                let torn: Vec<u32> = self.w.rips.iter().filter(|r| r.is == crate::rip::Is::Torn).map(|r| r.id).collect();
+                if torn.len() > 1 {
+                    self.mend(torn[0]);
+                }
+                self.plan([]);
+                self.idea("dig");
+            }
             Cmd::PhotoNow => {
                 // asked for by name, so it doesn't wait for a good moment
                 if self.has_photos {
@@ -773,6 +792,7 @@ impl Game {
                 let at = match n(0) {
                     Some(x) => Vec2::new(x, n(1).unwrap_or(0.0)),
                     None if f[0] == "body" => self.w.wild.iter().find(|c| c.is == wild::Is::Down).map_or(self.w.cursor, |c| self.w.to_screen(c.at())),
+                    None if f[0] == "rip" => self.w.rips.last().map_or(self.w.cursor, |r| self.w.to_screen(Vec3::new(r.at.x, 0.0, r.at.y))),
                     None if f[0] == "levi" => self.w.to_screen(self.l.body.joint(b::SPINE)),
                     None => self.w.find(f[0]).and_then(|i| self.w.get(i)).map_or(self.w.cursor, |t| self.w.to_screen(t.pos)),
                 };
@@ -1180,6 +1200,7 @@ impl Game {
             } else { self.l.mouth=None; }
         }
         self.beasts(dt);
+        self.w.step_rips(dt);
         self.happenings();
     }
 
@@ -1261,6 +1282,12 @@ impl Game {
         };
         let me = self.l.body.pos;
         self.w.step_wild(dt, me, after);
+    }
+    /// You clicked a rip: it's stitched up again.
+    pub fn mend(&mut self, id: u32) {
+        if self.w.rip_mut(id).is_some_and(|r| r.mend()) {
+            self.snd.push(Snd::Stitch);
+        }
     }
     /// An animal! Everything else can wait.
     fn prowl(&mut self) {
@@ -1890,6 +1917,41 @@ impl Game {
                 self.l.body.target.ear = 0.15;
                 self.s.needs.fun = (self.s.needs.fun + dt * 0.03).min(1.0);
                 t > s
+            }
+            Do::Tear(at) => {
+                stop(self);
+                const LONG: f32 = 4.3;
+                if t <= dt * 1.5 && !self.w.rips.iter().any(|r| r.at == at) {
+                    let Some(r) = self.next_rip.take() else { return true };
+                    let flip = if at.x < me.x { -1.0 } else { 1.0 };
+                    let id = self.w.fresh();
+                    self.w.rips.push(crate::rip::Rip::new(id, at, flip, r));
+                }
+                let Some(rip) = self.w.rips.iter_mut().find(|r| r.at == at) else { return true };
+                // you're already mending it
+                if rip.is != crate::rip::Is::Torn {
+                    return true;
+                }
+                let again = rip.tear(((t / LONG * 9.0).floor() + 1.0).min(9.0) / 9.0);
+                let a = self.w.time * 17.0;
+                let mut p = rig::DIG;
+                for i in 0..2 {
+                    let k = (a + i as f32 * PI).sin();
+                    p.foot[i] = [0.0, 0.05 + 0.05 * k, 0.045 + 0.105 * (a + i as f32 * PI).cos()];
+                }
+                self.l.body.stiff = 26.0;
+                self.l.set(p);
+                if again {
+                    self.snd.push(Snd::Tear);
+                } else if self.w.rng.chance(dt * 7.0) {
+                    self.snd.push(Snd::Scratch);
+                }
+                if t > LONG {
+                    let base = 2 + self.w.rng.below(4) as u32;
+                    self.reward(Stat::Dig, base);
+                    return true;
+                }
+                false
             }
             Do::Dig(s) => {
                 stop(self);
@@ -3043,6 +3105,18 @@ impl Game {
                 v
             }
             "zoom" => vec![Do::Be(rig::BOW, 0.7), Do::Zoom(r(self, 4.0, 8.0)), Do::Be(rig::LIE, 4.0)],
+            "dig" if self.w.rips.iter().filter(|r| r.is == crate::rip::Is::Torn).count() < 2 => {
+                let seed = self.w.rng.below(1 << 24) as u64;
+                let reach = crate::rip::Rip::new(0, Vec2::ZERO, 1.0, seed).reach();
+                match self.w.rip_spot(me, reach) {
+                    Some((at, him)) => {
+                        self.next_rip = Some(seed);
+                        let see = him.lerp(at, 0.5) + Vec2::Y * 0.16;
+                        vec![Do::Go(him, WALK, 0.06), Do::Face(see), Do::Be(rig::SNIFF, 1.0), Do::Tear(at), Do::Be(Pose { head_r: 0.3, wag: 1.0, wag_hz: 3.2, jaw: 0.4, tongue: 0.5, ..rig::STAND }, 2.2)]
+                    }
+                    None => vec![Do::Dig(2.8)],
+                }
+            }
             "dig" => {
                 let to = me.lerp(spot(self), 0.4);
                 vec![Do::Go(to, WALK, 0.2), Do::Be(rig::SNIFF, 1.4), Do::Dig(2.8), Do::Be(Pose { head_r: 0.3, ..rig::STAND }, 0.9)]

@@ -195,6 +195,8 @@ pub enum Cmd {
     Bath,
     Course,
     Seek,
+    /// a hole in your screen
+    Dig,
     /// his hair's been cut (true: and he'd like a shake)
     Hair(bool),
     PhotoNow,

@@ -200,6 +200,9 @@ pub struct Scene {
     pub under: Vec<Quad>,
     pub draws: Vec<Draw>,
     pub over: Vec<Quad>,
+    /// ready-made triangles, already where they go in the picture, and the texture they use: rip.rs
+    pub loose: Vec<QuadV>,
+    pub loose_tex: usize,
 }
 
 impl Scene {
@@ -207,6 +210,7 @@ impl Scene {
         self.under.clear();
         self.draws.clear();
         self.over.clear();
+        self.loose.clear();
     }
 }
 

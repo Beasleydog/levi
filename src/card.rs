@@ -319,16 +319,17 @@ fn cells(v: View, g: &Game) -> Vec<Cell> {
             add(0, Look::Title, [88.0, 14.0, 230.0, 32.0], "", "Play with him", "");
             let mut toys: Vec<_> = catalog::ITEMS.iter().enumerate().filter(|(_, i)| i.cat == Cat::Toy && g.s.has(i.id) > 0).collect();
             toys.sort_by(|a, b| liking(g, b.1.id).total_cmp(&liking(g, a.1.id)));
-            toys.truncate(if g.has_photos { 4 } else { 5 });
+            toys.truncate(if g.has_photos { 3 } else { 4 });
             let n = toys.len();
             for (k, (i, t)) in toys.into_iter().enumerate() {
                 add(200 + i, Look::Tile, grid(k, 3, 56.0, 92.0), t.id, t.name.trim_start_matches("The "), "");
             }
             add(20, Look::Tile, grid(n, 3, 56.0, 92.0), "crate_den", "Hide and seek", "");
+            add(25, Look::Tile, grid(n + 1, 3, 56.0, 92.0), "dig", "Dig a hole", "");
             if g.has_photos {
-                add(21, Look::Tile, grid(n + 1, 3, 56.0, 92.0), "find_photo_cat", "Fetch a photo", "");
+                add(21, Look::Tile, grid(n + 2, 3, 56.0, 92.0), "find_photo_cat", "Fetch a photo", "");
             }
-            let all = n + 1 + g.has_photos as usize;
+            let all = n + 2 + g.has_photos as usize;
             add(TOYBOX, Look::Button, [14.0, 56.0 + all.div_ceil(3) as f32 * 100.0, W, 36.0], "", "See all his toys", "");
         }
         View::Tricks => {

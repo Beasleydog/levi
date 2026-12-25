@@ -38,6 +38,8 @@ pub enum Snd {
     Snip,
     Buzz,
     Squish,
+    Tear,
+    Stitch,
 }
 
 static PACK: &[u8] = include_bytes!("../assets/sounds.pack");
@@ -74,6 +76,8 @@ impl Snd {
             Snd::Snip => ("snip", 0.34, 0.07),
             Snd::Buzz => ("buzz", 0.20, 0.0),
             Snd::Squish => ("squish", 0.42, 0.12),
+            Snd::Tear => ("tear", 0.34, 0.10),
+            Snd::Stitch => ("stitch", 0.26, 0.04),
         }
     }
     /// Which take to play: `paw` might be paw_1 or paw_2.

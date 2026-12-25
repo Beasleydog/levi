@@ -52,6 +52,7 @@ pub struct Renderer {
     qlayout: ID3D11InputLayout,
     cbs: [ID3D11Buffer; 3],
     qvb: ID3D11Buffer,
+    lvb: Option<(ID3D11Buffer, usize)>,
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
     depth_on: ID3D11DepthStencilState,
@@ -142,7 +143,7 @@ impl Renderer {
             ctx.PSSetSamplers(0, Some(&[sampler]));
             let samples = if dev.CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, 4).unwrap_or(0) > 0 { 4 } else { 1 };
             let (font, glyphs) = font_atlas(&dev)?;
-            Ok(Renderer { lib: Library::new(), meshes: HashMap::new(), vs: vs.unwrap(), ps: ps.unwrap(), qvs: qvs.unwrap(), qps: qps.unwrap(), layout: layout.unwrap(), qlayout: qlayout.unwrap(), cbs, qvb, blend: blend.unwrap(), raster: raster.unwrap(), depth_on, depth_off, target: None, font, glyphs, textures: Vec::new(), samples, dev, ctx })
+            Ok(Renderer { lib: Library::new(), meshes: HashMap::new(), vs: vs.unwrap(), ps: ps.unwrap(), qvs: qvs.unwrap(), qps: qps.unwrap(), layout: layout.unwrap(), qlayout: qlayout.unwrap(), cbs, qvb, lvb: None, blend: blend.unwrap(), raster: raster.unwrap(), depth_on, depth_off, target: None, font, glyphs, textures: Vec::new(), samples, dev, ctx })
         }
     }
 
@@ -177,6 +178,7 @@ impl Renderer {
     /// Let go of meshes that aren't on screen any more.
     pub fn trim(&mut self, keep: impl Fn(&str) -> bool) {
         self.meshes.retain(|k, _| keep(k));
+        self.lvb = None;
     }
 
     fn ensure(&mut self, w: u32, h: u32) -> Result<()> {
@@ -239,6 +241,7 @@ impl Renderer {
             c.PSSetConstantBuffers(0, Some(&cbs));
         }
         self.quads(rect, &scene.under);
+        self.loose(&scene.loose, scene.loose_tex)?;
         if !bones.is_empty() {
             let rows = bone_rows(bones);
             self.fill(&self.cbs[2], &rows);
@@ -265,6 +268,32 @@ impl Renderer {
             } else {
                 self.ctx.CopyResource(&t.flat, &t.color);
             }
+        }
+        Ok(())
+    }
+
+    fn loose(&mut self, v: &[QuadV], tex: usize) -> Result<()> {
+        if v.is_empty() {
+            return Ok(());
+        }
+        // room for the biggest so far; `trim` lets go of it
+        if self.lvb.as_ref().map_or(0, |b| b.1) < v.len() {
+            let n = v.len().next_multiple_of(6000);
+            let mut b = None;
+            unsafe { self.dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: (n * std::mem::size_of::<QuadV>()) as u32, Usage: D3D11_USAGE_DYNAMIC, BindFlags: D3D11_BIND_VERTEX_BUFFER.0 as u32, CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32, ..Default::default() }, None, Some(&mut b))? };
+            self.lvb = b.map(|b| (b, n));
+        }
+        let (Some((b, _)), Some(srv)) = (&self.lvb, self.textures.get(tex).cloned().flatten()) else { return Ok(()) };
+        self.fill(b, v);
+        unsafe {
+            let c = &self.ctx;
+            c.IASetInputLayout(&self.qlayout);
+            c.VSSetShader(&self.qvs, None);
+            c.PSSetShader(&self.qps, None);
+            c.OMSetDepthStencilState(&self.depth_off, 0);
+            c.IASetVertexBuffers(0, 1, Some(&Some(b.clone())), Some(&(std::mem::size_of::<QuadV>() as u32)), Some(&0));
+            c.PSSetShaderResources(0, Some(&[Some(srv)]));
+            c.Draw(v.len() as u32, 0);
         }
         Ok(())
     }
