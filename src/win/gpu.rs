@@ -405,6 +405,9 @@ impl Stage {
         }
     }
 
+    /// The screens changed; one window covers them all here, so there's nothing to do.
+    pub fn refit(&mut self, _: &super::Windows) {}
+
     pub fn sprite(&self) -> Result<Sprite> {
         unsafe { Ok(Sprite { visual: self.dcomp.CreateVisual()?, surface: None, cap: (0, 0), at: (i32::MIN, 0), shown: false }) }
     }
@@ -457,7 +460,7 @@ impl Stage {
     }
 
     /// Show only part of a sprite (hiding behind a window), in sprite pixels.
-    pub fn clip(&mut self, s: &Sprite, r: Option<(f32, f32, f32, f32)>) {
+    pub fn clip(&mut self, s: &mut Sprite, r: Option<(f32, f32, f32, f32)>) {
         use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
         let (l, t, rr, b) = r.unwrap_or((-1e5, -1e5, 1e5, 1e5));
         unsafe {

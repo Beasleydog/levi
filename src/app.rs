@@ -67,6 +67,11 @@ struct App {
     last_set: Option<(i32, i32)>,
 }
 
+struct Beat {
+    last: Instant,
+    next: Instant,
+}
+
 fn union(a: RECT, c: RECT) -> RECT {
     RECT { left: a.left.min(c.left), top: a.top.min(c.top), right: a.right.max(c.right), bottom: a.bottom.max(c.bottom) }
 }
@@ -114,7 +119,7 @@ pub fn run() {
 
 impl App {
     fn new() -> Result<App> {
-        let wins = Windows::new()?;
+        let mut wins = Windows::new()?;
         let r = Renderer::new()?;
         let stage = Stage::new(&r, &wins)?;
         let s = Save::load();
@@ -141,25 +146,34 @@ impl App {
 
     fn run(&mut self) {
         let timer = win::Timer::new();
-        let mut last = Instant::now();
-        let mut next = Instant::now();
-        loop {
+        let mut beat = Beat { last: Instant::now(), next: Instant::now() };
+        while win::pool(|| {
             for e in win::events() {
                 if !self.handle(e) {
                     self.save(true);
-                    return;
+                    return false;
                 }
             }
-            let now = Instant::now();
-            if now >= next {
-                let dt = (now - last).as_secs_f32();
-                last = now;
-                let fps = self.tick(dt);
-                // keep to the beat, but never try to catch up
-                let step = Duration::from_secs_f32(1.0 / fps.max(0.4));
-                next = if next + step > now { next + step } else { now + step };
+            if let Some(m) = self.wins.asked() {
+                m.open(&mut || self.keep(&mut beat));
+                return true;
             }
-            timer.wait(next.saturating_duration_since(Instant::now()));
+            self.keep(&mut beat);
+            timer.wait(beat.next.saturating_duration_since(Instant::now()));
+            true
+        }) {}
+    }
+
+    /// Take a step if it's time to.
+    fn keep(&mut self, b: &mut Beat) {
+        let now = Instant::now();
+        if now >= b.next {
+            let dt = (now - b.last).as_secs_f32();
+            b.last = now;
+            let fps = self.tick(dt);
+            // keep to the beat, but never try to catch up
+            let step = Duration::from_secs_f32(1.0 / fps.max(0.4));
+            b.next = if b.next + step > now { b.next + step } else { now + step };
         }
     }
 
@@ -453,7 +467,7 @@ impl App {
                 let feet = self.g.w.to_screen(Vec3::new(self.g.l.body.pos.x, self.g.l.body.y, self.g.l.body.pos.y));
                 // not on a window so high up that his head would be off the screen
                 let top = self.g.w.screen_at(feet).1.top as f32 + ppu * 1.12;
-                self.g.put_down(win::ledge(feet.x, feet.y, ppu * 0.42).filter(|l| l.2 > top));
+                self.g.put_down(ledge(feet.x, feet.y, ppu * 0.42).filter(|l| l.2 > top));
             }
             On::Levi => self.g.click(),
             On::Thing(id) if was => self.g.w.throw(id),
@@ -567,7 +581,7 @@ impl App {
                 let parked = self.g.l.parked;
                 add(1, if parked { "OK, up you get" } else { "Sit and stay" });
                 add(2, "Come here");
-                add(3, "Go to your spot\tCtrl+Alt+L");
+                add(3, if cfg!(windows) { "Go to your spot\tCtrl+Alt+L" } else { "Go to your spot\tControl+Option+L" });
                 add(0, "");
                 let food: Vec<_> = catalog::of(Cat::Food).enumerate().filter(|(_, i)| self.g.s.has(i.id) > 0).collect();
                 if food.is_empty() {
@@ -679,6 +693,7 @@ impl App {
 
     fn displays(&mut self) {
         self.wins.fit();
+        self.stage.refit(&self.wins);
         self.g.w.screens = win::screens();
         self.order.clear();
         self.rescale();
@@ -841,7 +856,7 @@ impl App {
             self.levi_rect = rect;
         }
         // peeking out from behind a window
-        if let Some(l) = &self.levi {
+        if let Some(l) = &mut self.levi {
             if let Some(h) = self.g.l.hiding {
                 let x = h.edge * ppu - self.levi_rect.left as f32;
                 self.stage.clip(l, Some(if h.side > 0.0 { (x, -1e4, 1e5, 1e5) } else { (-1e4, -1e4, x, 1e5) }));
@@ -1007,6 +1022,19 @@ fn open_photo(p: &photos::Src) {
     if let photos::Src::File(f) = p {
         win::open(f);
     }
+}
+
+/// The top edge of a window right under this point: (window, left, top).
+fn ledge(x: f32, y: f32, reach: f32) -> Option<(isize, f32, f32)> {
+    let all = win::windows();
+    for (i, (h, r)) in all.iter().enumerate() {
+        let on = x > r.left as f32 + 20.0 && x < r.right as f32 - 20.0 && (y - r.top as f32).abs() < reach && r.top > 60;
+        // nothing in front of that bit of edge
+        if on && !all[..i].iter().any(|(_, a)| (a.left as f32) < x && a.right as f32 > x && a.top < r.top && a.bottom > r.top) {
+            return Some((*h, r.left as f32, r.top as f32));
+        }
+    }
+    None
 }
 
 #[allow(unused)]

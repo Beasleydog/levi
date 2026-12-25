@@ -93,12 +93,19 @@ fn wake() {
 
 fn style(ctx: &Context) {
     let mut f = FontDefinitions::default();
-    let fonts = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
-    for (name, file, fam) in [("body", "segoeui.ttf", FontFamily::Proportional), ("bold", "seguisb.ttf", FontFamily::Name("bold".into()))] {
+    // the system's own letters: (file, which one inside it)
+    let (body, bold) = if cfg!(windows) {
+        let d = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
+        ((d.join("segoeui.ttf"), 0), (d.join("seguisb.ttf"), 0))
+    } else {
+        let d = std::path::PathBuf::from("/System/Library/Fonts/HelveticaNeue.ttc");
+        ((d.clone(), 0), (d, 1))
+    };
+    for (name, (file, index), fam) in [("body", body, FontFamily::Proportional), ("bold", bold, FontFamily::Name("bold".into()))] {
         let base = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
         let list = f.families.entry(fam).or_insert(base);
-        if let Ok(b) = std::fs::read(fonts.join(file)) {
-            f.font_data.insert(name.into(), FontData::from_owned(b).into());
+        if let Ok(b) = std::fs::read(file) {
+            f.font_data.insert(name.into(), FontData { index, ..FontData::from_owned(b) }.into());
             list.insert(0, name.into());
         }
     }
@@ -864,7 +871,7 @@ impl House {
                 });
             }
             ui.add_space(4.0);
-            ui.label(soft("Want him out of the way right now? Press Ctrl+Alt+L, or drag him to the bottom of the screen.").size(13.0));
+            ui.label(soft(if cfg!(windows) { "Want him out of the way right now? Press Ctrl+Alt+L, or drag him to the bottom of the screen." } else { "Want him out of the way right now? Press Control+Option+L, or drag him to the bottom of the screen." }).size(13.0));
             ui.add_space(20.0);
         });
         let s = &self.s.settings;

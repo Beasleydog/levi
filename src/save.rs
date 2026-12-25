@@ -181,7 +181,11 @@ pub fn dir() -> PathBuf {
     if let Some(d) = std::env::var_os("LEVI_DATA") {
         return d.into();
     }
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("LeviScreen")
+    if cfg!(windows) {
+        PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("LeviScreen")
+    } else {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/LeviScreen")
+    }
 }
 pub fn path() -> PathBuf {
     dir().join("save.json")

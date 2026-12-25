@@ -206,7 +206,7 @@ impl Windows {
     }
 
     // ---- tray ------------------------------------------------------------------------------------
-    pub fn tray(&self, add: bool, tip: &str) {
+    pub fn tray(&mut self, add: bool, tip: &str) {
         let mut n = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.control, uID: 1, uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP, uCallbackMessage: WM_TRAY, hIcon: self.icon, ..Default::default() };
         for (i, c) in tip.encode_utf16().take(127).enumerate() {
             n.szTip[i] = c;
@@ -224,7 +224,7 @@ impl Windows {
 
     /// Show a menu on a thread of its own, so he keeps moving while it's open.
     /// `items`: (id, label); id 0 is a line, a label starting with '>' opens a submenu, '<' closes it.
-    pub fn menu(&self, items: Vec<(usize, String)>) {
+    pub fn menu(&mut self, items: Vec<(usize, String)>) {
         let back = self.control.0 as isize;
         std::thread::spawn(move || unsafe {
             let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
@@ -254,6 +254,17 @@ impl Windows {
             let _ = DestroyWindow(owner);
             let _ = PostMessageW(HWND(back as _), WM_PICKED, WPARAM(id), LPARAM(0));
         });
+    }
+}
+
+/// Menus here look after themselves, so there's never one waiting for the loop.
+pub struct Menu;
+impl Menu {
+    pub fn open(self, _: &mut dyn FnMut()) {}
+}
+impl Windows {
+    pub fn asked(&mut self) -> Option<Menu> {
+        None
     }
 }
 
@@ -322,19 +333,6 @@ pub fn windows() -> Vec<(isize, RECT)> {
         })
         .take(40)
         .collect()
-}
-
-/// The top edge of a window right under this point: (window, left, top).
-pub fn ledge(x: f32, y: f32, reach: f32) -> Option<(isize, f32, f32)> {
-    let all = windows();
-    for (i, (h, r)) in all.iter().enumerate() {
-        let on = x > r.left as f32 + 20.0 && x < r.right as f32 - 20.0 && (y - r.top as f32).abs() < reach && r.top > 60;
-        // nothing in front of that bit of edge
-        if on && !all[..i].iter().any(|(_, a)| (a.left as f32) < x && a.right as f32 > x && a.top < r.top && a.bottom > r.top) {
-            return Some((*h, r.left as f32, r.top as f32));
-        }
-    }
-    None
 }
 
 /// Something he has to tell you before he can even start.

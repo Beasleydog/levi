@@ -1,23 +1,30 @@
 # python art/live.py : plays with a real running Levi through a pretend mouse, and checks he reacts
 import subprocess,json,time,os,math,sys
-L='art/out/run/Levi_test.exe'; D=os.path.abspath('art/out/run')
+MAC=sys.platform=='darwin'
+L=os.environ.get('LEVI_EXE','art/out/run/Levi_test.exe'); D=os.path.abspath('art/out/run'); os.makedirs(D,exist_ok=True)
+K=float(os.environ.get('LEVI_SCALE',1)); W,H=(int(v) for v in os.environ.get('LEVI_SCREEN','1920x1080').split('x'))
 env=dict(os.environ,LEVI_DATA=D,LEVI_PHOTOS=D+'/photos')
 def send(c): subprocess.run([os.path.abspath(L),'--send',json.dumps(c)],env=env)
-def dev(s): send({'Dev':s})
+def dev(s):
+    # places below are for a 1920x1080 screen
+    f=s.split(' ')
+    if f[0]=='mouse' and f[1][0].isdigit(): f[1:3]=[str(round(float(f[1])*W/1920)),str(round(float(f[2])*H/1080))]
+    send({'Dev':' '.join(f)})
 def st():
     dev('x'); time.sleep(.25); return json.load(open(D+'/save.json'))
 def xy(s=None):
-    s=s or st(); k=s['settings']['size']; return s['pos'][0]*k, s['pos'][1]*k*math.sin(.5)
+    s=s or st(); k=s['settings']['size']*K; return s['pos'][0]*k, s['pos'][1]*k*math.sin(.5)
 def shot(n,x,y,w=520,h=400):
-    X=int(min(max(x-w/2,0),1920-w)); Y=int(min(max(y-h/2-50,0),1080-h))
+    X=int(min(max(x-w/2,0),W-w)); Y=int(min(max(y-h/2-50,0),H-h))
+    if MAC: return subprocess.run(['screencapture','-x','-R',f'{X/K},{Y/K},{w/K},{h/K}',f'{D}/live_{n}.png'])
     subprocess.run(['ffmpeg','-loglevel','error','-y','-f','gdigrab','-offset_x',str(X),'-offset_y',str(Y),'-video_size',f'{w}x{h}','-i','desktop','-frames:v','1',f'{D}/live_{n}.png'])
 ok=lambda n,c,i='':print(('ok   ' if c else 'FAIL '),n,i)
 p=subprocess.Popen([os.path.abspath(L)],env=env,stderr=open(D+'/log.txt','w')); time.sleep(3)
 try:
     dev('mouse 960 500 0 0'); send('PutAllAway'); send('Come'); time.sleep(3)
     dev('mouse levi 0 0 0'); time.sleep(.3)   # hover
-    dev('mouse levi 0 0 1'); time.sleep(.2); dev('mouse 1400 420 0.7 1'); time.sleep(.6); shot('drag',1400,470); time.sleep(.4)
-    dev('mouse 1400 420 0 0'); time.sleep(.6); a=xy(); ok('drag him somewhere',abs(a[0]-1400)<220,a)
+    dev('mouse levi 0 0 1'); time.sleep(.2); dev('mouse 1400 420 0.7 1'); time.sleep(.6); shot('drag',1400*W/1920,470*H/1080); time.sleep(.4)
+    dev('mouse 1400 420 0 0'); time.sleep(.6); a=xy(); ok('drag him somewhere',abs(a[0]-1400*W/1920)<220*K,a)
     dev('mouse levi 0 0 0'); time.sleep(.2); dev('mouse levi 0 0 1'); time.sleep(.2); dev('mouse 700 1010 0.7 1'); time.sleep(1); dev('mouse 700 1010 0 0'); time.sleep(1.2)
     s=st(); ok('dropped at the bottom he parks',s['parked'],xy(s)); shot('park',*xy(s))
     dev('mouse levi 0 0 0'); time.sleep(.2); dev('mouse levi 0 0 1'); time.sleep(.08); dev('mouse levi 0 0 0'); time.sleep(.6); ok('a click gets him up',not st()['parked'])
@@ -29,7 +36,7 @@ try:
     ok('throw, fetch, get paid',s['stats'].get('Fetch',0)>before,f"{s['coins']-c['coins']} coins in {time.time()-t:.0f}s"); shot('fetch',*xy(s))
     send({'TakeOut':['rope',False]}); time.sleep(1.5); dev('mouse rope 0 0 0'); time.sleep(.15); dev('mouse rope 0 0 1'); time.sleep(.2); dev('mouse 1000 600 0.5 1'); time.sleep(3.5)
     for i in range(4): dev(f'mouse {1000+(-1)**i*140} 600 0.35 1'); time.sleep(.35)
-    s=st(); shot('tug',1000,600); ok('takes the rope',True,s['doing']); dev('mouse 1000 600 0 0')
+    s=st(); shot('tug',1000*W/1920,600*H/1080); ok('takes the rope',True,s['doing']); dev('mouse 1000 600 0 0')
     send('PutAllAway'); send('PhotoNow'); time.sleep(9); s=st(); shot('photo',*xy(s),900,640); ok('photo',True,s['doing'])
     ok('still running',p.poll() is None)
 finally:
