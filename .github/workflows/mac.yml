@@ -36,6 +36,7 @@ jobs:
           (cargo test --profile fast --features dev 2>&1 | tail -60 > art/out/run/tests.txt) || true
           L=dist/Levi.app/Contents/MacOS/Levi
           for w in wear poses items; do $L --shot art/out/run/$w.bmp $w 2>> art/out/run/shots.txt || echo "failed $w $?" >> art/out/run/shots.txt; done
+          for n in 3 4 7 11; do FRAMES=1 $L --film art/out/run/rip$n/ rip$n 7.5 170 2>> art/out/run/shots.txt || echo "failed rip$n $?" >> art/out/run/shots.txt; done
           for f in art/out/run/*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" >/dev/null && rm "$f"; done
       - name: Live
         if: always()
