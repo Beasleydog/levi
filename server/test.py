@@ -8,7 +8,7 @@ def ok(n,c,i=''):
     global bad; bad+=not c; print('ok   ' if c else 'FAIL ',n,i,flush=True)
 def get(u,h={},body=None,method=None):
     c=http.client.HTTPConnection('localhost',P,timeout=10); c.request(method or ('POST' if body is not None else 'GET'),u,json.dumps(body) if body is not None else None,h); r=c.getresponse(); b=r.read(); return r.status,b,dict(r.getheaders())
-link=subprocess.run(['node','server/server.js','--setup'],env=env,capture_output=True,text=True).stdout.strip(); token=link.split('#')[1]
+link=subprocess.run(['node','server/server.js','--setup','Tester'],env=env,capture_output=True,text=True).stdout.strip(); token=link.split('#')[1]
 s=subprocess.Popen(['node','server/server.js'],env=env); time.sleep(1.2)
 try:
     O={'Origin':H}
@@ -21,7 +21,7 @@ try:
     c,b,h=get('/sam/setup',O,{'token':token,'password':'long enough one'}); ok('password chosen',c==200); ck=h['Set-Cookie']; ok('private cookie','HttpOnly' in ck and 'SameSite=Strict' in ck)
     ok('link works once',get('/sam/setup',O,{'token':token,'password':'another long one'})[0]==403)
     ok('nothing readable kept','long enough' not in open(D+'/auth.json').read())
-    c,b,h=get('/sam/in',O,{'password':'long enough one'}); ok('sign in',c==200); C={**O,'Cookie':h['Set-Cookie'].split(';')[0]}
+    c,b,h=get('/sam/in',O,{'user':'tester','password':'long enough one'}); ok('sign in',c==200); ok('needs the right name too',get('/sam/in',O,{'user':'sam','password':'long enough one'})[0]==403 and get('/sam/in',O,{'password':'long enough one'})[0]==403); ok('signing in again',get('/sam/in',O,{'user':'Tester','password':'long enough one'})[0]==200); C={**O,'Cookie':h['Set-Cookie'].split(';')[0]}
     js="import W from '%s/server/node_modules/ws/wrapper.mjs';const a=[...Array(50)].map(()=>new W('ws://localhost:%d/ws'));let n=0;a.forEach(w=>w.on('message',m=>{console.log(String(m));if(++n==50)process.exit()}));setTimeout(()=>process.exit(),7000)"%('file:///'+os.getcwd().replace('\\','/'),P)
     w=subprocess.Popen(['node','--input-type=module','-e',js],stdout=subprocess.PIPE,text=True); time.sleep(1.5)
     ok('counts them',json.loads(get('/sam/state',C)[1])['count']==50); r=json.loads(get('/sam/do',C,{'do':'animal','what':'deer'})[1]); out=w.communicate()[0].split()
@@ -38,6 +38,6 @@ try:
     ok('refuses no note',put('/release/Levi.exe',b'x','a.b.c')[0]==403 and get('/release/go',O,{})[0]==403); t=note(7); ok('takes the parts',all(put('/release/'+n,b,t)[0]==200 for n,b in zip(names,part)))
     sums={n:hashlib.sha256(b).hexdigest() for n,b in zip(names,part)}; ok('checks them',put('/release/go',json.dumps({**sums,'Levi.exe':'0'}),t,'POST')[0]==400 and get('/update.json')[0]==404); r=put('/release/go',json.dumps(sums),t,'POST'); ok('publishes',r[0]==200,r[1])
     v=json.loads(get('/update.json')[1]); ok('says so',v['build']==7 and v['files']['Levi.exe']['sha256']==sums['Levi.exe']); ok('serves it',get('/get/7/Levi.tar.gz')[1]==part[2] and get('/Levi.exe')[1]==part[0] and get('/Levi.dmg')[1]==part[1]); ok('never goes backwards',put('/release/go',json.dumps(sums),note(6),'POST')[0]==409)
-    codes=[get('/sam/in',O,{'password':f'guess {i}'})[0] for i in range(12)]; ok('guessing gets shut out',codes[0]==403 and codes[-1]==429,codes); ok('still up',get('/health')[1]==b'ok')
+    codes=[get('/sam/in',O,{'user':'Tester','password':f'guess {i}'})[0] for i in range(12)]; ok('guessing gets shut out',codes[0]==403 and codes[-1]==429,codes); ok('still up',get('/health')[1]==b'ok')
 finally: s.terminate()
 sys.exit(bad>0)

@@ -48,7 +48,7 @@ li { display: flex; justify-content: space-between; gap: 12px; padding: 11px 16p
   <img src="/icon-256.png" alt="">
   <h1 id="title">Sign in</h1>
   <p class="hint" id="hint" hidden>Choose a password with at least 10 characters. This link works once.</p>
-  <input type="text" name="username" value="sam" autocomplete="username" hidden>
+  <label>Username <input type="text" id="user" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
   <label>Password <input type="password" id="pass" required autocomplete="current-password"></label>
   <label id="again" hidden>Same again <input type="password" id="pass2" autocomplete="new-password"></label>
   <button class="main" id="go">Sign in</button>
@@ -127,17 +127,19 @@ if (token) {
   $("#pass").autocomplete = "new-password";
   $("#pass2").required = true;
   $("#go").textContent = "Save and sign in";
+  $("#user").readOnly = true;
+  ask("who", { token }).then((r) => { if (r.user) $("#user").value = r.user; else $("#why").textContent = r.why || ""; });
 }
 $("#door").onsubmit = async (e) => {
   e.preventDefault();
   if (token && $("#pass").value !== $("#pass2").value) return ($("#why").textContent = "Those two don't match.");
   $("#go").disabled = true;
   $("#why").textContent = "";
-  const r = await ask(token ? "setup" : "in", { password: $("#pass").value, token });
+  const r = await ask(token ? "setup" : "in", { user: $("#user").value, password: $("#pass").value, token });
   $("#go").disabled = false;
   if (r.code !== 200) return ($("#why").textContent = r.why || "That didn't work.");
   $("#pass").value = $("#pass2").value = "";
-  if (token) { token = ""; $("#title").textContent = $("#go").textContent = "Sign in"; $("#hint").hidden = $("#again").hidden = true; $("#pass2").required = false; }
+  if (token) { token = ""; $("#title").textContent = $("#go").textContent = "Sign in"; $("#hint").hidden = $("#again").hidden = true; $("#pass2").required = $("#user").readOnly = false; }
   look();
 };
 $("#out").onclick = async () => { await ask("out", {}); said(""); look(); };

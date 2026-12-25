@@ -1,0 +1,32 @@
+[Unit]
+Description=Levi's page and live link (levi.samschneider.dev)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/levi/app/server
+Environment=PORT=3219 SITE=/home/ubuntu/levi/app/site FILES=/home/ubuntu/levi/files DATA=/home/ubuntu/levi/data
+ExecStart=/home/ubuntu/.nvm/versions/node/v22.20.0/bin/node server.js
+Restart=on-failure
+RestartSec=3
+UMask=0077
+LimitNOFILE=65536
+MemoryMax=1G
+# it sees its own folder and nothing else of anybody's
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+TemporaryFileSystem=/home/ubuntu
+BindReadOnlyPaths=/home/ubuntu/levi/app /home/ubuntu/.nvm/versions/node/v22.20.0
+BindPaths=/home/ubuntu/levi/files /home/ubuntu/levi/data
+
+[Install]
+WantedBy=multi-user.target

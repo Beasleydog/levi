@@ -1,6 +1,6 @@
 // levi.samschneider.dev: the page, the downloads, and a line to every running Levi.
 //   node server.js            run it
-//   node server.js --setup    print a one-time link for choosing the /sam password
+//   node server.js --setup NAME   print a one-time link for choosing the /sam password; NAME is who signs in
 // PORT, SITE (the page), FILES (Levi.exe, Levi.dmg), DATA (the password hash, kept private)
 import http from "node:http";
 import fs from "node:fs";
@@ -12,7 +12,7 @@ import { WebSocketServer } from "ws";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = (k, d) => process.env[k] || path.resolve(here, d);
-const PORT = +(process.env.PORT || 3215), SITE = env("SITE", "../site"), FILES = env("FILES", "../dist"), DATA = env("DATA", "../art/out/server");
+const PORT = +(process.env.PORT || 3219), SITE = env("SITE", "../site"), FILES = env("FILES", "../dist"), DATA = env("DATA", "../art/out/server");
 const HOST = process.env.HOST_NAME || "levi.samschneider.dev";
 const LOCAL = process.env.LOCAL === "1"; // trying it out over plain http
 const AUTH = path.join(DATA, "auth.json");
@@ -31,7 +31,9 @@ function keepAuth(a) {
 
 if (process.argv.includes("--setup")) {
   const token = crypto.randomBytes(24).toString("base64url");
-  keepAuth({ ...auth(), setup: sha(token), until: Date.now() + 3 * 864e5 });
+  const user = process.argv[process.argv.indexOf("--setup") + 1] || auth().user;
+  if (!user) { console.error("Who signs in? --setup NAME"); process.exit(1); }
+  keepAuth({ ...auth(), nextUser: user, setup: sha(token), until: Date.now() + 3 * 864e5 });
   console.log(`${LOCAL ? `http://localhost:${PORT}` : `https://${HOST}`}/sam#${token}`);
   process.exit(0);
 }
@@ -170,6 +172,12 @@ async function admin(req, res, url) {
     return send(res, 200, sam, { "Content-Type": TYPES[".html"], "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" });
   }
   const me = signedIn(req);
+  if (url === "/sam/who" && req.method === "POST" && !tooMany(who(req))) {
+    // the setup page shows whose password it's choosing, to whoever holds the link
+    const a = auth(), b = await read(req), good = a.setup && a.until > Date.now() && same(sha(String(b.token || "")), a.setup);
+    if (!good) miss(who(req));
+    return json(res, good ? 200 : 403, good ? { user: a.nextUser } : { why: "This link has been used or has run out." });
+  }
   if (url === "/sam/state" && req.method === "GET") {
     const a = auth();
     return json(res, 200, me ? { in: true, count: line.clients.size, sent, build: current && { n: current.build, at: current.at } } : { in: false, set: !!a.hash });
@@ -188,12 +196,15 @@ async function admin(req, res, url) {
       const salt = crypto.randomBytes(16).toString("hex");
       const hash = await scrypt(pass, salt);
       if (auth().setup !== a.setup) return json(res, 403, { why: "This link has been used or has run out." });
-      keepAuth({ salt, hash });
+      keepAuth({ user: a.nextUser, salt, hash });
       sessions.clear();
       return letIn(res);
     }
     miss(ip); // counted first, so guesses can't race each other
-    if (!a.hash || !same(await scrypt(pass, a.salt), a.hash)) return json(res, 403, { why: "Wrong password." });
+    // both are always worked out, so a wrong name takes as long as a wrong password and says the same
+    const name = typeof b.user === "string" ? b.user.trim().toLowerCase().slice(0, 100) : "";
+    const right = [a.hash && same(await scrypt(pass, a.salt || ""), a.hash), a.user && same(sha(name), sha(a.user.toLowerCase()))];
+    if (!right.every(Boolean)) return json(res, 403, { why: "Wrong username or password." });
     misses.delete(ip);
     return letIn(res);
   }

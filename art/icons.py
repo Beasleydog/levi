@@ -17,8 +17,7 @@ def on(size,dog,w,x,y,bg,r=0,top=None):
     if r!=0: o.putalpha(shape(size,r))
     return o
 face=Image.open('art/out/site/look-13.png').convert('RGBA'); face=face.crop(face.getchannel('A').getbbox()); tilt=face.rotate(7,Image.BICUBIC,expand=True); tilt=tilt.crop(tilt.getchannel('A').getbbox())
-# the app: round, on tan. The Mac: Apple's rounded square with its margin
-big=on(1024,tilt,960,32,96,(232,194,138,255),None); big.resize((256,256),Image.LANCZOS).save('assets/logo.png'); big.save('assets/logo.ico',sizes=[(n,n) for n in(16,24,32,48,64,256)])
+# the Mac: Apple's rounded square with its margin. The Windows icon is art/face.py
 m=Image.new('RGBA',(1024,1024)); m.alpha_composite(on(824,tilt,800,12,70,(246,173,66,255),185,(255,216,120,255)),(100,100)); m.save('mac/icon.png')
 on(1024,face,1010,7,60,Y+(255,),230).resize((256,256),Image.LANCZOS).save('site/icon-256.png'); on(1024,face,1010,7,60,Y+(255,)).convert('RGB').resize((180,180),Image.LANCZOS).save('site/apple-touch-icon.png')
 # the picture that shows up when somebody shares the page
