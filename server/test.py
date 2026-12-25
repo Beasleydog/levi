@@ -1,7 +1,8 @@
 # python server/test.py : tries the server on this computer: page, downloads, sign-in, what it refuses, and the line
 import subprocess,json,time,os,shutil,urllib.request as U,urllib.error,http.client,sys
 D=os.path.abspath('art/out/server'); shutil.rmtree(D,ignore_errors=True)
-P=3299; H=f'http://localhost:{P}'; env=dict(os.environ,PORT=str(P),DATA=D,LOCAL='1')
+P=3299; H=f'http://localhost:{P}'; env=dict(os.environ,PORT=str(P),DATA=D,LOCAL='1',FILES=D+'/files',TEST_KEYS=D+'/keys.json'); os.makedirs(D+'/files'); shutil.copy('dist/Levi.exe',D+'/files/')
+exec(open('server/note.py').read())
 bad=0
 def ok(n,c,i=''):
     global bad; bad+=not c; print('ok   ' if c else 'FAIL ',n,i,flush=True)
@@ -28,6 +29,15 @@ try:
     time.sleep(3.1); ok('only known things',get('/sam/do',C,{'do':'Quit'})[0]==400 and get('/sam/do',C,{'do':'animal','what':'<b>'})[0]==400)
     ok('long nonsense',(lambda:get('/sam/health')[0] and True)()); 
     ok('signs out',get('/sam/out',C,{})[0]==200 and get('/sam/do',C,{'do':'zoom'})[0]==401)
+    # publishing: only a note signed by GitHub, for this repository's release branch
+    F=D+'/files'; part=[b'MZ exe'*999,b'dmg'*999,b'tar'*999]; names=['Levi.exe','Levi.dmg','Levi.tar.gz']; import hashlib
+    ok('no version yet',get('/update.json')[0]==404)
+    def put(u,data,tok,m='PUT'):
+        c=http.client.HTTPConnection('localhost',P,timeout=10); c.request(m,u,data,{'Authorization':'Bearer '+tok}); r=c.getresponse(); return r.status,r.read()
+    for why,ch in [('forged',{'forge':1}),('another repository',{'repository':'x/y'}),('another branch',{'ref':'refs/heads/main'}),('another workflow',{'workflow_ref':'Beasleydog/levi/.github/workflows/mac.yml@refs/heads/release'}),('stale',{'exp':1}),('for someone else',{'aud':'https://x'})]: ok('refuses '+why,put('/release/Levi.exe',b'x',note(7,**ch))[0]==403)
+    ok('refuses no note',put('/release/Levi.exe',b'x','a.b.c')[0]==403 and get('/release/go',O,{})[0]==403); t=note(7); ok('takes the parts',all(put('/release/'+n,b,t)[0]==200 for n,b in zip(names,part)))
+    sums={n:hashlib.sha256(b).hexdigest() for n,b in zip(names,part)}; ok('checks them',put('/release/go',json.dumps({**sums,'Levi.exe':'0'}),t,'POST')[0]==400 and get('/update.json')[0]==404); r=put('/release/go',json.dumps(sums),t,'POST'); ok('publishes',r[0]==200,r[1])
+    v=json.loads(get('/update.json')[1]); ok('says so',v['build']==7 and v['files']['Levi.exe']['sha256']==sums['Levi.exe']); ok('serves it',get('/get/7/Levi.tar.gz')[1]==part[2] and get('/Levi.exe')[1]==part[0] and get('/Levi.dmg')[1]==part[1]); ok('never goes backwards',put('/release/go',json.dumps(sums),note(6),'POST')[0]==409)
     codes=[get('/sam/in',O,{'password':f'guess {i}'})[0] for i in range(12)]; ok('guessing gets shut out',codes[0]==403 and codes[-1]==429,codes); ok('still up',get('/health')[1]==b'ok')
 finally: s.terminate()
 sys.exit(bad>0)

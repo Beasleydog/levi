@@ -1,0 +1,73 @@
+# Push to the release branch and everybody gets it: this builds Levi for Windows and Mac, runs the tests,
+# and hands the files to levi.samschneider.dev, which tells every running copy to update.
+#   git push origin main:release
+# The site knows it's really us by the signed note GitHub gives this run, so there are no passwords here.
+name: Release
+on:
+  push:
+    branches: [release]
+permissions:
+  contents: read
+concurrency:
+  group: release
+env:
+  CARGO_TERM_COLOR: never
+  LEVI_BUILD: ${{ github.run_number }}
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: win-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --profile fast
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: target/release/Levi.exe, if-no-files-found: error, retention-days: 3 }
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: mac-release-${{ hashFiles('Cargo.lock') }}
+      - run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          sh mac/build.sh
+          tar -czf dist/Levi.tar.gz -C dist Levi.app
+          test "$(dist/Levi.app/Contents/MacOS/Levi --build)" = "$LEVI_BUILD"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: |
+            dist/Levi.dmg
+            dist/Levi.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: ., merge-multiple: true }
+      - run: |
+          set -euo pipefail
+          site=https://levi.samschneider.dev
+          note() { curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$site" | jq -r .value; }
+          for f in Levi.exe Levi.dmg Levi.tar.gz; do
+            curl -sS --fail-with-body --retry 3 -T "$f" -H "Authorization: Bearer $(note)" "$site/release/$f"; echo
+          done
+          sums=$(sha256sum Levi.exe Levi.dmg Levi.tar.gz | jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add')
+          curl -sS --fail-with-body -X POST -H "Authorization: Bearer $(note)" --data "$sums" "$site/release/go"

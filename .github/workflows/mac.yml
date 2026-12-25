@@ -48,6 +48,7 @@ jobs:
             LEVI_UNIT=$k LEVI_SCALE=$k LEVI_SCREEN=$(art/out/mouse info | awk -v k=$k 'NR==1{print $1*k"x"$2*k}') python3 -u art/live.py > art/out/run/live$k.txt 2>&1 || true
             for f in drag park fetch tug photo; do mv art/out/run/live_$f.png art/out/run/live${k}_$f.png || true; done
           done
+          (cd server && npm ci --ignore-scripts --no-audit --no-fund) && python3 -u art/update.py > art/out/run/update.txt 2>&1 || true
           cp ~/Library/Logs/DiagnosticReports/Levi* art/out/run/ 2>/dev/null || true
       - name: Hand it over
         if: always()

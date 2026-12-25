@@ -907,7 +907,7 @@ impl Game {
         self.w.get(id).map_or(self.l.body.pos, |t| Vec2::new(t.pos.x, t.pos.z))
     }
     /// Is he in the middle of something you started?
-    fn busy(&self) -> bool {
+    pub fn busy(&self) -> bool {
         self.l.held || self.l.course.is_some() || self.l.todo.iter().any(|d| matches!(d, Do::Haul(..) | Do::Leave(..) | Do::Bring(..) | Do::Bath(..) | Do::Learn(_) | Do::Hide(_) | Do::Eat(..) | Do::Stay | Do::Tug(..) | Do::Hunt(_) | Do::Bite(_) | Do::Trophy(_)) || self.l.prey.is_some())
     }
 

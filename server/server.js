@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { pipeline } from "node:stream/promises";
 import { WebSocketServer } from "ws";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -58,8 +59,69 @@ function send(res, code, body = "", head = {}) {
 }
 const json = (res, code, v, head) => send(res, code, JSON.stringify(v), { "Content-Type": "application/json", "Cache-Control": "no-store", ...head });
 
-function download(req, res, name) {
-  const f = path.join(FILES, name);
+// ---- releases: FILES/current.json says which build is out, FILES/<build>/ holds its files
+const PARTS = ["Levi.exe", "Levi.dmg", "Levi.tar.gz"];
+let current = null;
+try { current = JSON.parse(fs.readFileSync(path.join(FILES, "current.json"), "utf8")); } catch {}
+const out = (name) => (current ? path.join(FILES, String(current.build), name) : path.join(FILES, name));
+
+// Who may publish: a GitHub Actions run of this repository's release branch, and nobody else. GitHub vouches for
+// it with a short-lived signed note, so there's no password to keep anywhere.
+const REPO = "Beasleydog/levi", REF = "refs/heads/release", FLOW = `${REPO}/.github/workflows/release.yml@${REF}`;
+const GITHUB = "https://token.actions.githubusercontent.com";
+let keys = { at: 0, all: [] };
+async function vouched(req) {
+  const t = /^Bearer ([\w-]+)\.([\w-]+)\.([\w-]+)$/.exec(req.headers.authorization || "");
+  if (!t) return null;
+  const part = (s) => JSON.parse(Buffer.from(s, "base64url").toString("utf8"));
+  const head = part(t[1]), c = part(t[2]), now = Date.now() / 1000;
+  if (head.alg !== "RS256") return null;
+  if (!keys.all.some((k) => k.kid === head.kid) && Date.now() - keys.at > 30e3) {
+    keys.at = Date.now();
+    keys.all = LOCAL ? JSON.parse(fs.readFileSync(process.env.TEST_KEYS, "utf8")).keys : (await (await fetch(`${GITHUB}/.well-known/jwks`, { signal: AbortSignal.timeout(8000) })).json()).keys;
+  }
+  const k = keys.all.find((k) => k.kid === head.kid && k.kty === "RSA");
+  if (!k || !crypto.verify("RSA-SHA256", Buffer.from(`${t[1]}.${t[2]}`), crypto.createPublicKey({ key: k, format: "jwk" }), Buffer.from(t[3], "base64url"))) return null;
+  const good = c.iss === GITHUB && c.aud === `https://${HOST}` && c.exp > now && (c.nbf || 0) < now + 60 && c.repository === REPO && c.ref === REF && c.workflow_ref === FLOW;
+  return good ? c : null;
+}
+async function release(req, res, url) {
+  const c = await vouched(req).catch(() => null);
+  if (!c) return json(res, 403, { why: "Only this repository's release run can publish." });
+  // the build number is the run's own number: nobody types it
+  const n = +c.run_number, name = url.slice("/release/".length), room = path.join(FILES, String(n));
+  if (!Number.isSafeInteger(n) || n < 1 || (current && n <= current.build)) return json(res, 409, { why: `Build ${current?.build} is already out.` });
+  if (req.method === "PUT" && PARTS.includes(name)) {
+    fs.mkdirSync(room, { recursive: true });
+    let size = 0;
+    const at = path.join(room, name + ".part");
+    await pipeline(req, async function* (s) { for await (const b of s) { size += b.length; if (size > 200 << 20) throw new Error("too big"); yield b; } }, fs.createWriteStream(at));
+    fs.renameSync(at, path.join(room, name));
+    return json(res, 200, { size });
+  }
+  if (req.method === "POST" && name === "go") {
+    const b = await read(req), made = {};
+    for (const p of PARTS) {
+      let f;
+      try { f = fs.readFileSync(path.join(room, p)); } catch { return json(res, 400, { why: `${p} is missing.` }); }
+      made[p] = { size: f.length, sha256: sha(f) };
+      if (!f.length || b[p] !== made[p].sha256) return json(res, 400, { why: `${p} didn't arrive in one piece.` });
+    }
+    const next = { build: n, at: Date.now(), commit: String(c.sha || "").slice(0, 40), files: made };
+    fs.writeFileSync(path.join(FILES, "current.json.new"), JSON.stringify(next));
+    fs.renameSync(path.join(FILES, "current.json.new"), path.join(FILES, "current.json"));
+    current = next;
+    // keep the last three
+    const old = fs.readdirSync(FILES).filter((d) => /^\d+$/.test(d)).map(Number).sort((a, b) => b - a).slice(3);
+    for (const d of old) fs.rmSync(path.join(FILES, String(d)), { recursive: true, force: true });
+    for (const w of line.clients) if (w.readyState === 1) w.send('{"do":"update"}');
+    console.log(`build ${n} is out`);
+    return json(res, 200, { build: n, told: line.clients.size });
+  }
+  return json(res, 404, { why: "Nothing here" });
+}
+
+function download(req, res, name, f = out(name)) {
   fs.stat(f, (e, s) => {
     if (e) return send(res, 404, "That download isn't ready yet.");
     const head = { ...SAFE, "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${name}"`, "Accept-Ranges": "bytes", "Cache-Control": "no-cache", "Last-Modified": s.mtime.toUTCString() };
@@ -110,7 +172,7 @@ async function admin(req, res, url) {
   const me = signedIn(req);
   if (url === "/sam/state" && req.method === "GET") {
     const a = auth();
-    return json(res, 200, me ? { in: true, count: line.clients.size, sent } : { in: false, set: !!a.hash });
+    return json(res, 200, me ? { in: true, count: line.clients.size, sent, build: current && { n: current.build, at: current.at } } : { in: false, set: !!a.hash });
   }
   if (req.method !== "POST") return send(res, 405, "No");
   // only the page itself may ask
@@ -161,7 +223,11 @@ const server = http.createServer(async (req, res) => {
     const url = decodeURIComponent(req.url.split("?")[0]);
     if (url === "/sam/") return send(res, 301, "", { Location: "/sam" });
     if (url === "/sam" || url.startsWith("/sam/")) return await admin(req, res, url);
+    if (url.startsWith("/release/")) return await release(req, res, url);
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "No");
+    if (url === "/update.json") return json(res, current ? 200 : 404, current ? { build: current.build, files: current.files } : {});
+    const g = /^\/get\/(\d{1,9})\/(Levi\.exe|Levi\.tar\.gz)$/.exec(url);
+    if (g) return download(req, res, g[2], path.join(FILES, g[1], g[2]));
     if (url === "/health") return send(res, 200, "ok");
     if (url === "/Levi.exe" || url === "/Levi.dmg") return download(req, res, url.slice(1));
     const f = files.get(url);

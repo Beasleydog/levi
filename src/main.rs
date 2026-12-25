@@ -16,6 +16,7 @@ mod win;
 mod win;
 mod pretend;
 mod rag;
+mod update;
 mod wild;
 mod world;
 mod dev;
@@ -36,6 +37,10 @@ fn main() {
     if let Some(i) = has("--send") {
         let ok = args.get(i + 1).and_then(|s| serde_json::from_str(s).ok()).is_some_and(|c| win::send(&c));
         std::process::exit(!ok as i32);
+    }
+    if has("--build").is_some() {
+        println!("{}", update::build());
+        return;
     }
     if has("--quit").is_some() {
         win::send(&save::Cmd::Quit);

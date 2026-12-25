@@ -68,6 +68,9 @@ fn listen(home: &str) -> Option<()> {
         // answering a ping happens on the next write
         s.flush().ok()?;
         if let Message::Text(t) = m {
+            if t.as_str() == r#"{"do":"update"}"# {
+                crate::update::look();
+            }
             if let Some(c) = heard(&t).filter(|_| last.elapsed() > Duration::from_secs(2)) {
                 last = Instant::now();
                 win::send(&c);

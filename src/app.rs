@@ -67,6 +67,7 @@ struct App {
     merged: Vec<u32>,
     scene: Scene,
     skin: Vec<Mat4>,
+    swap_from: Option<Instant>,
     perch_boost: Instant,
     last_set: Option<(i32, i32)>,
     toybox: Option<([i32; 4], u32)>,
@@ -148,7 +149,16 @@ fn now_unix() -> u64 {
 }
 
 pub fn run() {
-    let Some(_only) = win::only_one() else {
+    let mut only = win::only_one();
+    // the old one's still packing up
+    for _ in 0..100 {
+        if only.is_some() || !crate::update::fresh() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        only = win::only_one();
+    }
+    let Some(_only) = only else {
         // already here: call him over instead
         win::send(&Cmd::Come);
         return;
@@ -175,9 +185,10 @@ impl App {
         let away = if g.s.last_seen == 0 { 24.0 } else { now_unix().saturating_sub(g.s.last_seen) as f32 / 3600.0 };
         wins.tray(true, "Levi");
         let past = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
-        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
+        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], swap_from: None, perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
         a.comb();
         crate::link::want(a.g.s.settings.surprises);
+        crate::update::want(a.g.s.settings.updates);
         // he rested while you were away
         let n = &mut a.g.s.needs;
         n.energy = (n.energy + away * 0.12).min(1.0);
@@ -206,9 +217,27 @@ impl App {
                 return true;
             }
             self.keep(&mut beat);
+            if self.time_to_swap() {
+                self.save(true);
+                if crate::update::go() {
+                    return false;
+                }
+            }
             timer.wait(beat.next.saturating_duration_since(Instant::now()));
             true
         }) {}
+    }
+
+    /// A new version's here: when he's not in the middle of something, or you're away.
+    fn time_to_swap(&mut self) -> bool {
+        if !crate::update::waiting() || self.veiled || self.hide_until.is_some() || self.down.is_some() {
+            self.swap_from = None;
+            return false;
+        }
+        let since = self.swap_from.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+        let g = &self.g;
+        let free = !g.busy() && g.l.mouth.is_none() && !g.w.wild.iter().any(|c| c.moving()) && g.w.things.iter().all(|t| t.hold == Hold::Free);
+        free && (g.l.asleep || g.user_away > 45.0 || since > 240.0 || crate::photos::DEV)
     }
 
     /// Take a step if it's time to.
@@ -707,6 +736,7 @@ impl App {
             Ev::Cmd(c) => {
                 if let Cmd::Settings(s) = &c {
                     crate::link::want(s.surprises);
+                    crate::update::want(s.updates);
                     if s.autostart != self.g.s.settings.autostart {
                         win::autostart(s.autostart);
                     }

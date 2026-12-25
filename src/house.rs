@@ -1337,6 +1337,8 @@ impl House {
                 if self.more {
                     switch(ui, &mut s.wild, "Wild animals", "Now and then one wanders in, and he hunts it. There is cartoon blood");
                     switch(ui, &mut s.surprises, "Surprises", "Sam can send an animal or a photo to everybody's Levi at once");
+                    let v = match crate::update::build() { 0 => "This copy was built by hand, so it doesn't update".to_string(), n => format!("New versions install by themselves. You have version {n}") };
+                    switch(ui, &mut s.updates, "Updates", &v);
                     switch(ui, &mut s.presents, "Bring me things", "Toys, and odd things he's found");
                     switch(ui, &mut s.hide_fullscreen, "Hide for films and games", "He slips away when something fills the screen");
                     switch(ui, &mut s.thief, "Cursor thief", "Now and then he runs off with your pointer. Shake it to get it back");

@@ -60,13 +60,6 @@ pub static KINDS: [Kind; 11] = [
     Kind { id: "turkey", name: "Turkey", eyes: "turkey_eyes", dead: "turkey_dead", gait: Gait::Bird, size: 0.85, amble: 0.6, run: 2.5, sweep: 0.22, hop: 0.02, step: 0.08, thick: 0.17, back: true, often: 0.6, coins: 6 },
 ];
 impl Kind {
-    /// How big it is once he's got it: small enough to carry about, whatever it was.
-    fn mini(&self) -> f32 {
-        let r = &rig(self).rest;
-        let long = |f: fn(&Vec3) -> f32| r.iter().map(f).fold(f32::MIN, f32::max) - r.iter().map(f).fold(f32::MAX, f32::min);
-        let l = long(|p| p.y).max(long(|p| p.z)) * self.size;
-        self.size * ((0.18 + 0.28 * l) / l).clamp(if self.gait == Gait::Slither { 0.55 } else { 0.42 }, 0.85)
-    }
     pub fn thick(&self) -> f32 {
         self.thick * self.size
     }
@@ -270,8 +263,6 @@ pub struct Critter {
     gone_far: f32,
     grip: (Vec3, Quat),
     rag: Option<Box<Rag>>,
-    /// 0 to 1 as it goes from full size to pocket size
-    shrunk: f32,
     bones: Bones,
     from: Bones,
     blend: f32,
@@ -285,7 +276,7 @@ impl Critter {
     fn new(id: u32, kind: &'static Kind, way: Vec<Vec2>, rng: &mut Rng) -> Critter {
         let (a, b) = (way[0], way[1]);
         let d = (b - a).normalize_or(Vec2::X);
-        let mut c = Critter { id, kind, is: Is::Ambling, pos: a, y: 0.0, yaw: d.x.atan2(d.y), vel: Vec2::ZERO, phase: rng.f(), t: 0.0, age: 0.0, way: way[1..].to_vec(), frozen: 0.0, look: 0.0, trail: vec![], gone_far: 0.0, grip: (Vec3::ZERO, Quat::IDENTITY), rag: None, shrunk: 0.0, bones: [(Vec3::ZERO, Quat::IDENTITY); J], from: [(Vec3::ZERO, Quat::IDENTITY); J], blend: 1.0, by_hand: false, sprite: None, stale: true, gone: false };
+        let mut c = Critter { id, kind, is: Is::Ambling, pos: a, y: 0.0, yaw: d.x.atan2(d.y), vel: Vec2::ZERO, phase: rng.f(), t: 0.0, age: 0.0, way: way[1..].to_vec(), frozen: 0.0, look: 0.0, trail: vec![], gone_far: 0.0, grip: (Vec3::ZERO, Quat::IDENTITY), rag: None, bones: [(Vec3::ZERO, Quat::IDENTITY); J], from: [(Vec3::ZERO, Quat::IDENTITY); J], blend: 1.0, by_hand: false, sprite: None, stale: true, gone: false };
         c.trail = (0..2).map(|i| (a - d * 2.4 * (1 - i) as f32, 2.4 * i as f32)).collect();
         c.gone_far = 2.4;
         c.pose();
@@ -322,10 +313,6 @@ impl Critter {
         c.grab(at, turn);
         c.settle(2.0);
         c
-    }
-    /// How big it is right now.
-    fn z(&self) -> f32 {
-        self.kind.size + (self.kind.mini() - self.kind.size) * ease(self.shrunk)
     }
     pub fn alive(&self) -> bool {
         !matches!(self.is, Is::Held | Is::Down)
@@ -369,8 +356,7 @@ impl Critter {
         self.blend = (self.blend + dt / 0.16).min(1.0);
         match self.is {
             Is::Held | Is::Down => {
-                self.shrunk = (self.shrunk + dt / 0.4).min(1.0);
-                let (z, k) = (self.z(), self.kind);
+                let (z, k) = (self.kind.size, self.kind);
                 let to = (self.is == Is::Held).then_some(Hold { at: self.grip.0, turn: self.grip.1, by_hand: self.by_hand });
                 let Some(r) = &mut self.rag else { return };
                 if r.asleep && to.is_none() && self.blend >= 1.0 {
@@ -614,19 +600,19 @@ impl Critter {
     pub fn skin(&self, out: &mut Vec<Mat4>) {
         let r = &rig(self.kind).rest;
         out.resize(crate::render::WILD, Mat4::IDENTITY);
-        let z = Vec3::splat(self.z());
+        let z = Vec3::splat(self.kind.size);
         for (i, r) in r.iter().enumerate().take(J) {
             out.push(Mat4::from_scale_rotation_translation(z, self.bones[i].1, self.bones[i].0) * Mat4::from_translation(-*r));
         }
     }
     #[cfg(test)]
     pub fn stretched(&self) -> f32 {
-        self.rag.as_ref().filter(|_| self.shrunk >= 1.0).map_or(0.0, |r| r.stretched(&rig(self.kind).rest, self.z()))
+        self.rag.as_ref().map_or(0.0, |r| r.stretched(&rig(self.kind).rest, self.kind.size))
     }
     fn joints(&self) -> impl Iterator<Item = (Vec3, f32)> + '_ {
         let r = rig(self.kind);
         let far = r.reach.get();
-        let z = self.z();
+        let z = self.kind.size;
         (0..r.rest.len().min(J)).map(move |i| (self.bones[i].0, far.map_or(0.15, |f| f[i]) * z))
     }
     pub fn rect(&self, w: &World) -> RECT {
@@ -646,8 +632,8 @@ impl Critter {
         let n = match self.kind.gait { Gait::Slither => 18, Gait::Bird => 1, _ => 3 };
         for i in (0..n).step_by(every) {
             let p = self.bones[i].0;
-            let r = if n == 18 { 0.085 } else { (self.kind.thick * self.z() * 1.7).max(0.05) };
-            let up = if !self.alive() { (p.y - self.kind.thick * self.z()).max(0.0) } else { (p.y - rig(self.kind).rest[i].y * self.kind.size).max(0.0) };
+            let r = if n == 18 { 0.085 } else { (self.kind.thick * self.kind.size * 1.7).max(0.05) };
+            let up = if !self.alive() { (p.y - self.kind.thick * self.kind.size).max(0.0) } else { (p.y - rig(self.kind).rest[i].y * self.kind.size).max(0.0) };
             w.shadow(Vec3::new(p.x, up, p.z), r, if n == 3 { 0.24 } else { 0.36 }, out);
         }
     }

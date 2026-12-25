@@ -64,6 +64,7 @@ li { display: flex; justify-content: space-between; gap: 12px; padding: 11px 16p
   <div class="grid" id="does"></div>
   <h2>Sent</h2>
   <ol id="sent"></ol>
+  <p class="hint" id="build" style="margin-top:28px"></p>
 </section>
 </main>
 <script>
@@ -90,6 +91,7 @@ async function look() {
     if (s.in) {
       $("#n").textContent = s.count;
       $("#ns").textContent = s.count === 1 ? "Levi running now" : "Levis running now";
+      $("#build").textContent = s.build ? `Version ${s.build.n} is out, published ${new Date(s.build.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.` : "No version has been published yet.";
       $("#sent").hidden = !s.sent.length;
       $("#sent").replaceChildren(...s.sent.map((x) => { const li = document.createElement("li"), t = document.createElement("span"); t.textContent = `${levis(x.n)}, ${new Date(x.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; li.append(name(x), t); return li; }));
     } else if (!token) {

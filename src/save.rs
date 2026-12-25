@@ -36,10 +36,12 @@ pub struct Settings {
     pub wild: bool,
     /// surprises sent to everybody at once: see link.rs
     pub surprises: bool,
+    /// new versions come by themselves
+    pub updates: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { size: 150.0, energy: 0.6, mischief: 0.5, cling: 0.6, greed: 0.8, brave: 0.4, calm: false, sound: 0.5, barks: true, photos: true, photo_minutes: 45.0, presents: true, hide_fullscreen: true, autostart: false, thief: false, quiet: false, quiet_from: 22.0, quiet_to: 8.0, birthday: None, smooth: true, wild: true, surprises: true }
+        Settings { size: 150.0, energy: 0.6, mischief: 0.5, cling: 0.6, greed: 0.8, brave: 0.4, calm: false, sound: 0.5, barks: true, photos: true, photo_minutes: 45.0, presents: true, hide_fullscreen: true, autostart: false, thief: false, quiet: false, quiet_from: 22.0, quiet_to: 8.0, birthday: None, smooth: true, wild: true, surprises: true, updates: true }
     }
 }
 

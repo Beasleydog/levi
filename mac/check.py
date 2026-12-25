@@ -45,6 +45,7 @@ try:
     for t in ['Toy box','closet','settings']:
         h=subprocess.Popen([L,'--house','--tab',t],env=env,stderr=log); time.sleep(4); full('house_'+t); h.terminate(); h.wait()
     # out of the toy box and back in, with a real mouse
+    send('Come'); time.sleep(2); send({'Stray':'deer'}); time.sleep(9); full('hunt1'); time.sleep(1.5); full('hunt2'); time.sleep(9); k=st()['kills']; ok('hunts',len(k)==1,k); run('cp','-R',D+'/kills',D+'/kill_pictures')
     send('PutAllAway'); h=subprocess.Popen([L,'--house','--tab','Toy box'],env=env,stderr=log); time.sleep(5); full('box')
     w=[l.split() for l in run(M,'house').stdout.splitlines()]; print('house',w)
     if w:

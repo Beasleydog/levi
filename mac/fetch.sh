@@ -14,4 +14,4 @@ git fetch -q origin +mac-results
 rm -rf art/out/macsaw; mkdir -p art/out/macsaw
 git archive FETCH_HEAD | tar -x -C art/out/macsaw
 cd art/out/macsaw
-tail -4 build.txt; grep "test result" tests.txt; cat shots.txt; grep -v "^ \|^}" check.txt; cat live1.txt live2.txt
+tail -4 build.txt; grep "test result" tests.txt; cat shots.txt; grep -v "^ \|^}" check.txt; cat live1.txt live2.txt update.txt

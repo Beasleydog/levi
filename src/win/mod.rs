@@ -491,7 +491,12 @@ pub fn only_one() -> Option<Only> {
     unsafe {
         SetLastError(WIN32_ERROR(0));
         let m = CreateMutexW(None, false, name).ok()?;
-        (GetLastError() != ERROR_ALREADY_EXISTS).then_some(Only(m))
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            // hanging on to it would keep it taken after the other one leaves
+            let _ = CloseHandle(m);
+            return None;
+        }
+        Some(Only(m))
     }
 }
 pub fn running() -> bool {

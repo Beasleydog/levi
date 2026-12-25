@@ -205,6 +205,18 @@ impl Rag {
                     if s < 0.0 && !firm(i) {
                         self.p[i] -= f * s * grip;
                     }
+                    // nor through his muzzle
+                    if !firm(i) {
+                        let (a, b) = (h.at + h.turn * Vec3::new(0.0, 0.07, -0.20), h.at + h.turn * Vec3::new(0.0, 0.085, 0.02));
+                        let u = ((self.p[i] - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                        let d = self.p[i] - a.lerp(b, u);
+                        let l = d.length().max(1e-5);
+                        if l < 0.095 {
+                            // down and out, never up over his face
+                            let out = (d / l + Vec3::NEG_Y * 0.9).normalize_or(Vec3::NEG_Y);
+                            self.p[i] += out * (0.095 - l) * 0.6 * grip;
+                        }
+                    }
                 }
             }
         }
