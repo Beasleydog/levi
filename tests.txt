@@ -1,0 +1,60 @@
+    = note: `Q` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: field `scale` is never read
+   --> src/rig.rs:110:9
+    |
+ 98 | pub struct Extra {
+    |            ----- field in this struct
+...
+110 |     pub scale: f32,
+    |         ^^^^^
+    |
+    = note: `Extra` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: `leviscreen` (bin "Levi" test) generated 15 warnings (run `cargo fix --bin "Levi" -p leviscreen --tests` to apply 3 suggestions)
+    Finished `fast` profile [optimized] target(s) in 11.27s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/main.rs (target/fast/build/leviscreen/32aa693513d00c80/out/Levi-32aa693513d00c80)
+
+running 37 tests
+test brain::seeking::comes_back ... ok
+test brain::seeking::pops_out_all_over_and_can_be_caught ... ok
+test brain::tests::a_thrown_ball_comes_back_and_pays ... ok
+test brain::tests::all_of_him_stays_below_the_top_edge ... ok
+test brain::tests::dropping_him_at_the_bottom_parks_him ... ok
+test brain::tests::a_long_day_stays_sane ... ok
+test brain::tests::food_gets_eaten_and_fills_him ... ok
+test brain::tests::every_idea_finishes_and_leaves_him_on_screen ... ok
+test brain::tests::he_only_watches_when_hes_been_told_to_sit ... ok
+test brain::tests::he_peeks_over_the_bottom_edge_and_comes_back_out ... ok
+test brain::tests::his_eyes_and_body_follow_a_toy_in_your_hand ... ok
+test brain::tests::sit_means_sit ... ok
+test catalog::tests::every_item_has_a_model_and_a_unique_id ... ok
+test dev::motion_tests::ground_contact_for_every_portable_toy ... ok
+test brain::tests::he_catches_every_sort_of_animal_and_puts_it_down ... ok
+test dev::motion_tests::steady_gaits_and_idle ... ok
+test hair::tests::it_grows_back_in_a_fortnight ... ok
+test brain::edges::never_stuck_on_a_toy_at_the_edge ... ok
+test link::tests::it_only_does_what_its_allowed_to ... ok
+test dev::motion_tests::scene_smoothness ... ok
+test photos::tests::a_picture_survives_saving_and_loading ... ok
+test photos::tests::the_shipped_album_opens ... ok
+test rip::speed::how_long ... ok
+test save::tests::buying_costs_coins_and_never_goes_negative ... ok
+test save::tests::goals_and_milestones_pay_once ... ok
+test save::tests::rewards_tail_off_and_reset_each_day ... ok
+test save::tests::santa_hat_is_free_only_in_december ... ok
+test save::tests::saves_survive_a_round_trip_and_old_files_still_load ... ok
+test save::tests::the_shop_takes_a_while_but_not_forever ... ok
+test sound::tests::a_broken_wav_is_just_ignored ... ok
+test sound::tests::every_sound_has_a_clean_clip ... ok
+test world::tests::a_quiet_world_asks_for_no_frames ... ok
+test world::tests::everything_you_can_throw_comes_to_rest_on_screen ... ok
+test world::tests::hard_throws_bounce_off_every_edge_and_end_up_where_he_can_get_them ... ok
+test world::tests::the_floor_and_the_screen_agree ... ok
+test house::salon::tests::each_tool_does_its_job_where_you_point ... ok
+test rip::tests::tears_settles_and_mends ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+

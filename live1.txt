@@ -1,0 +1,12 @@
+ok    drag him somewhere (725.6406750000001, 427.92238715367705)
+ok    dropped at the bottom he parks ((389.544255, 758.4999836204022), 'Peeking over the edge', {'hello': 1, 'hover': 1, 'peek': 1})
+ok    a click is only a pat 
+FAIL  the card gets him up 
+FAIL  throw, fetch, get paid 0 coins in 19s, throw 3
+ok    takes the rope Peeking over the edge
+ok    photo Fetching something to show you
+ok    still running 
+ok    quits cleanly 
+right: not on him
+no button tap 1
+

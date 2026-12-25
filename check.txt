@@ -1,0 +1,91 @@
+
+1024 768 1 (0.0, 62.0, 1024.0, 681.0)
+may move the mouse: true may look: true
+Dock 2006 {
+    Height = 768;
+    Width = 1024;
+    X = 0;
+    Y = 0;
+}
+Spotlight 25 {
+    Height = 24;
+    Width = 31;
+    X = 813;
+    Y = 0;
+}
+Control Center 25 {
+    Height = 24;
+    Width = 34;
+    X = 844;
+    Y = 0;
+}
+Control Center 25 {
+    Height = 24;
+    Width = 146;
+    X = 878;
+    Y = 0;
+}
+Window Server 24 {
+    Height = 24;
+    Width = 1024;
+    X = 0;
+    Y = 0;
+}
+Dock 20 {
+    Height = 768;
+    Width = 1024;
+    X = 0;
+    Y = 0;
+}
+Finder -2147483603 {
+    Height = 768;
+    Width = 1024;
+    X = 0;
+    Y = 0;
+}
+Dock -2147483624 {
+    Height = 768;
+    Width = 1024;
+    X = 0;
+    Y = 0;
+}
+Wallpaper -2147483625 {
+    Height = 768;
+    Width = 1024;
+    X = 0;
+    Y = 0;
+}
+Window Server -2147483626 {
+    Height = 768;
+    Width = 1024;
+    X = 0;
+    Y = 0;
+}
+
+ok    starts 
+memory start 41120 ['Levi [1945]: 64-bit    Footprint: 10 MB (16384 bytes per page)', '1840 KB        0 B        16 KB          1    MALLOC_NANO', '1408 KB        0 B          0 B          4    MALLOC_SMALL', '656 KB        0 B          0 B          9    MALLOC_TINY', '496 KB        0 B          0 B          3    MALLOC_MEDIUM', '320 KB        0 B          0 B         38    MALLOC metadata', '208 KB        0 B          0 B          2    IOAccelerator (graphics)', '128 KB        0 B          0 B          3    IOAccelerator']
+ok    takes commands 
+ok    quits cleanly 
+
+Traceback (most recent call last):
+  File "/Users/runner/work/levi/levi/mac/check.py", line 29, in <module>
+    second=run(L); ok('a second copy steps aside',p.poll() is None,second.returncode); time.sleep(1)
+  File "/Users/runner/work/levi/levi/mac/check.py", line 6, in <lambda>
+    run=lambda *a,**k:subprocess.run(a,env=env,capture_output=True,text=True,timeout=60,**k)
+                      ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.3/Frameworks/Python.framework/Versions/3.15/lib/python3.15/subprocess.py", line 701, in run
+    stdout, stderr = process.communicate(input, timeout=timeout)
+                     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.3/Frameworks/Python.framework/Versions/3.15/lib/python3.15/subprocess.py", line 1425, in communicate
+    stdout, stderr = self._communicate(input, endtime, timeout)
+                     ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.3/Frameworks/Python.framework/Versions/3.15/lib/python3.15/subprocess.py", line 2465, in _communicate
+    self._check_timeout(endtime, orig_timeout, stdout, stderr,
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                        skip_check_and_raise=True)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.3/Frameworks/Python.framework/Versions/3.15/lib/python3.15/subprocess.py", line 1464, in _check_timeout
+    raise TimeoutExpired(
+    ...<2 lines>...
+            stderr=b''.join(stderr_seq) if stderr_seq else None)
+subprocess.TimeoutExpired: Command '('/Users/runner/work/levi/levi/dist/Levi.app/Contents/MacOS/Levi',)' timed out after 60 seconds

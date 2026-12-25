@@ -1,0 +1,166 @@
+   Compiling leviscreen v1.0.0 (/Users/runner/work/levi/levi)
+warning: unused import: `body`
+ --> src/bye.rs:4:13
+  |
+4 | use crate::{body, update};
+  |             ^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `bounces`
+    --> src/brain.rs:2679:35
+     |
+2679 |         let (pos, thrown, joy, k, bounces) = (t.pos, t.thrown > 0.0, t.kind.joy, t.kind, t.bounces);
+     |                                   ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_bounces`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src/wild.rs:695:13
+    |
+695 |         let mut spot = |w: &mut World, x: f32| {
+    |             ----^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variants `Wheel` and `Taskbar` are never constructed
+  --> src/app.rs:25:5
+   |
+20 | pub enum Ev {
+   |          -- variants in this enum
+...
+25 |     Wheel(i32),
+   |     ^^^^^
+...
+32 |     Taskbar,
+   |     ^^^^^^^
+   |
+   = note: `Ev` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: variant `Wait` is never constructed
+  --> src/brain.rs:62:5
+   |
+17 | pub enum Do {
+   |          -- variant in this enum
+...
+62 |     Wait(f32),
+   |     ^^^^
+   |
+   = note: `Do` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: variant `Drag` is never constructed
+  --> src/catalog.rs:39:5
+   |
+28 | pub enum Does {
+   |          ---- variant in this enum
+...
+39 |     Drag,
+   |     ^^^^
+   |
+   = note: `Does` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: method `bond_name` is never used
+   --> src/save.rs:357:12
+    |
+233 | impl Save {
+    | --------- method in this implementation
+...
+357 |     pub fn bond_name(&self) -> &'static str {
+    |            ^^^^^^^^^
+
+warning: field `back` is never read
+  --> src/wild.rs:42:5
+   |
+26 | pub struct Kind {
+   |            ---- field in this struct
+...
+42 |     back: bool,
+   |     ^^^^
+
+warning: variant `Splash` is never constructed
+   --> src/world.rs:138:5
+    |
+134 | pub enum Noise {
+    |          ----- variant in this enum
+...
+138 |     Splash,
+    |     ^^^^^^
+
+warning: field `coins_popped` is never read
+   --> src/world.rs:207:9
+    |
+194 | pub struct World {
+    |            ----- field in this struct
+...
+207 |     pub coins_popped: Vec<(Vec3, u32)>,
+    |         ^^^^^^^^^^^^
+
+warning: method `speed` is never used
+   --> src/world.rs:420:12
+    |
+218 | impl World {
+    | ---------- method in this implementation
+...
+420 |     pub fn speed(&self, t: &Thing) -> f32 {
+    |            ^^^^^
+
+warning: fields `lo` and `hi` are never read
+  --> src/render.rs:30:5
+   |
+25 | struct Entry {
+   |        ----- fields in this struct
+...
+30 |     lo: Vec3,
+   |     ^^
+31 |     hi: Vec3,
+   |     ^^
+   |
+   = note: `Entry` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: methods `bounds` and `has` are never used
+   --> src/render.rs:95:12
+    |
+ 39 | impl Library {
+    | ------------ methods in this implementation
+...
+ 95 |     pub fn bounds(&self, name: &str) -> (Vec3, Vec3) {
+    |            ^^^^^^
+...
+113 |     pub fn has(&self, name: &str) -> bool {
+    |            ^^^
+
+warning: variants `Close` and `Pin` are never constructed
+   --> src/render.rs:163:5
+    |
+153 | pub enum Q {
+    |          - variants in this enum
+...
+163 |     Close = 9,
+    |     ^^^^^
+164 |     Pin = 10,
+    |     ^^^
+    |
+    = note: `Q` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: field `scale` is never read
+   --> src/rig.rs:110:9
+    |
+ 98 | pub struct Extra {
+    |            ----- field in this struct
+...
+110 |     pub scale: f32,
+    |         ^^^^^
+    |
+    = note: `Extra` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: `leviscreen` (bin "Levi") generated 15 warnings (run `cargo fix --bin "Levi" -p leviscreen` to apply 3 suggestions)
+    Finished `fast` profile [optimized] target(s) in 18.61s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+dist/Levi.app: replacing existing signature
+total 49968
+drwxr-xr-x  3 runner  staff        96 Dec 25 07:36 Levi.app
+-rw-r--r--@ 1 runner  staff  25581189 Dec 25 07:36 Levi.dmg

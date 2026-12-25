@@ -1,0 +1,13 @@
+/Users/runner/work/levi/levi/art/out/upd/Levi.app: replacing existing signature
+ok    starts 
+ok    nothing new, nothing done 
+ok    told him straight away {'build': 6, 'told': 1}
+ok    won't take rubbish 
+ok    the old one leaves 3.1s
+ok    the new one is in its place 
+ok    and running 
+ok    remembers everything 
+left behind: ['Levi.app']
+ok    and stays put 
+tar: Error opening archive: Unrecognized archive format
+
