@@ -374,6 +374,9 @@ mod tests {
             assert!(!i.blurb.is_empty() && i.scale > 0.0);
         }
         assert_eq!(of(Find).count(), 25);
-        assert_eq!(of(Wear).count(), 11);
+        assert_eq!(of(Wear).count(), 102);
+        for i in of(Wear) {
+            assert!(PLACES.iter().any(|p| p.0 == slot(i.id)) || i.id == "collar", "{} has no shelf", i.id);
+        }
     }
 }

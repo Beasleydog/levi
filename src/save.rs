@@ -407,7 +407,14 @@ mod tests {
         }
         // something new on the first day, the best thing in weeks, and grinding hardly helps
         assert!(top as f32 / a_day[1] > 14.0 && (top as f32) / a_day[1] < 35.0);
-        assert!(all as f32 / a_day[1] > 90.0 && (all as f32) / a_day[1] < 200.0);
+        // every toy in a few months; a typical outfit every couple of days; the lot in most of a year
+        let mut clothes: Vec<u32> = catalog::of(Cat::Wear).map(|i| i.price).collect();
+        clothes.sort();
+        let toys = (all - clothes.iter().sum::<u32>()) as f32 / a_day[1];
+        assert!(toys > 90.0 && toys < 200.0, "toys {toys}");
+        let typical = clothes[clothes.len() / 2] as f32 / a_day[1];
+        assert!(typical > 1.0 && typical < 4.0, "an outfit {typical}");
+        assert!(all as f32 / a_day[1] > 250.0 && (all as f32) / a_day[1] < 400.0);
         assert!(a_day[0] > 15.0 && a_day[2] < a_day[1] * 2.6);
     }
     #[test]
