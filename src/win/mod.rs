@@ -133,7 +133,7 @@ impl Windows {
             ] {
                 RegisterClassExW(&WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, style, lpfnWndProc: Some(p), hInstance: inst, hCursor: cur, hbrBackground: brush, lpszClassName: name, ..Default::default() });
             }
-            let control = CreateWindowExW(WS_EX_TOOLWINDOW, CONTROLLER, w!("Levi"), WS_POPUP, 0, 0, 0, 0, None, None, inst, None)?;
+            let control = CreateWindowExW(WS_EX_TOOLWINDOW, CONTROLLER, name(), WS_POPUP, 0, 0, 0, 0, None, None, inst, None)?;
             let base = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             let overlay = CreateWindowExW(base | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP, OVERLAY, w!("Levi on the desktop"), WS_POPUP, 0, 0, 1, 1, None, None, inst, None)?;
             SetLayeredWindowAttributes(overlay, COLORREF(0), 255, LWA_ALPHA)?;
@@ -451,8 +451,15 @@ pub fn clock() -> (f32, u32, u32, String) {
 // ---- talking to the running copy ------------------------------------------------------------------
 
 pub struct Only(#[allow(dead_code)] HANDLE);
+/// A copy started for checks, with a save of its own. It and your Levi never answer to each other.
+fn checking() -> bool {
+    std::env::var_os("LEVI_DATA").is_some()
+}
+fn name() -> PCWSTR {
+    if checking() { w!("Levi check") } else { w!("Levi") }
+}
 pub fn only_one() -> Option<Only> {
-    let name = w!("Local\\LeviScreen.Overlay");
+    let name = if checking() { w!("Local\\LeviScreen.Check") } else { w!("Local\\LeviScreen.Overlay") };
     unsafe {
         SetLastError(WIN32_ERROR(0));
         let m = CreateMutexW(None, false, name).ok()?;
@@ -460,12 +467,12 @@ pub fn only_one() -> Option<Only> {
     }
 }
 pub fn running() -> bool {
-    unsafe { FindWindowW(CONTROLLER, None).is_ok_and(|h| !h.is_invalid()) }
+    unsafe { FindWindowW(CONTROLLER, name()).is_ok_and(|h| !h.is_invalid()) }
 }
 pub fn send(c: &Cmd) -> bool {
     let b = serde_json::to_vec(c).unwrap_or_default();
     unsafe {
-        let Ok(h) = FindWindowW(CONTROLLER, None) else { return false };
+        let Ok(h) = FindWindowW(CONTROLLER, name()) else { return false };
         let d = COPYDATASTRUCT { dwData: COPY_CMD, cbData: b.len() as u32, lpData: b.as_ptr() as *mut _ };
         let mut r = 0usize;
         SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 800, Some(&mut r)).0 != 0 && r == 1

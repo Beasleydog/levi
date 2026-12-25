@@ -21,6 +21,7 @@ def shot(n,x,y,w=520,h=400):
 ok=lambda n,c,i='':print(('ok   ' if c else 'FAIL '),n,i)
 p=subprocess.Popen([os.path.abspath(L)],env=env,stderr=open(D+'/log.txt','w')); time.sleep(3)
 try:
+    assert p.poll() is None,'he never started: is a check already running?'
     dev('all'); dev('mouse 960 500 0 0'); send('PutAllAway'); send('Come'); time.sleep(3)
     dev('mouse levi 0 0 0'); time.sleep(.3)   # hover
     dev('mouse levi 0 0 1'); time.sleep(.2); dev('mouse 1400 420 0.7 1'); time.sleep(.6); shot('drag',1400*W/1920,470*H/1080); time.sleep(.4)
