@@ -29,6 +29,7 @@ pub const CONTROLLER: PCWSTR = w!("LeviScreen.Controller");
 const OVERLAY: PCWSTR = w!("LeviScreen.Overlay");
 const HAND: PCWSTR = w!("LeviScreen.Hand");
 const WM_TRAY: u32 = WM_APP + 1;
+const WM_PEEK: u32 = WM_APP + 9;
 const WM_PICKED: u32 = WM_APP + 2;
 const COPY_CMD: usize = 0x1E71;
 
@@ -73,6 +74,7 @@ unsafe extern "system" fn control_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             return LRESULT(0);
         }
+        WM_PEEK => return LRESULT(crate::app::LINK.load(std::sync::atomic::Ordering::Relaxed) as isize),
         WM_CLOSE => push(Ev::Quit),
         WM_QUERYENDSESSION => return LRESULT(1),
         WM_ENDSESSION if wp.0 != 0 => push(Ev::Quit),
@@ -477,6 +479,27 @@ pub fn send(c: &Cmd) -> bool {
         let mut r = 0usize;
         SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as isize), SMTO_ABORTIFHUNG, 800, Some(&mut r)).0 != 0 && r == 1
     }
+}
+
+/// What Levi's up to with your hand, for the House: see app::LINK.
+pub fn peek() -> u32 {
+    unsafe {
+        let Ok(h) = FindWindowW(CONTROLLER, name()) else { return 0 };
+        let mut r = 0usize;
+        SendMessageTimeoutW(h, WM_PEEK, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 60, Some(&mut r));
+        r as u32
+    }
+}
+/// Whose ordinary window is in front at this spot?
+pub fn front_at(x: i32, y: i32) -> Option<u32> {
+    let (h, _) = windows().into_iter().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)?;
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
+    Some(pid)
+}
+/// Desktop pixels to one of the House's points.
+pub fn house_scale(ppp: f32) -> f32 {
+    ppp
 }
 
 pub const HOUSE: PCWSTR = w!("Levi's House");

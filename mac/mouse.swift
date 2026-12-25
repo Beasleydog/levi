@@ -14,6 +14,10 @@ case "drag":
     post(.mouseMoved, n(2), n(3)); usleep(250000); post(.leftMouseDown, n(2), n(3)); usleep(200000)
     for i in 1...20 { let k = Double(i) / 20; post(.leftMouseDragged, n(2) + (n(4) - n(2)) * k, n(3) + (n(5) - n(3)) * k) }
     usleep(400000); post(.leftMouseUp, n(4), n(5))
+case "house":
+    for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], 0) as! [[String: Any]] where w["kCGWindowLayer"] as! Int == 0 && (w["kCGWindowOwnerName"] as? String ?? "").contains("Levi") {
+        let b = w["kCGWindowBounds"] as! [String: Double]; print(b["X"]!, b["Y"]!, b["Width"]!, b["Height"]!)
+    }
 case "bar":
     for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], 0) as! [[String: Any]] where w["kCGWindowLayer"] as! Int == 25 {
         let b = w["kCGWindowBounds"] as! [String: Double]; if b["Y"]! < 30 { print(b["X"]!, b["Width"]!) }

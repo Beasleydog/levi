@@ -42,13 +42,24 @@ try:
     q=subprocess.Popen([M,'click',str(paw()),'12']); time.sleep(2); full('paw')
     osa('tell application "System Events" to keystroke "Open L"'); osa('tell application "System Events" to key code 36'); time.sleep(6); full('house')
     ok('his House opens',subprocess.run(['pgrep','-f','Levi --house'],capture_output=True).returncode==0); subprocess.run(['pkill','-f','Levi --house'])
-    for t in ['shop','closet','settings']:
+    for t in ['Toy box','closet','settings']:
         h=subprocess.Popen([L,'--house','--tab',t],env=env,stderr=log); time.sleep(4); full('house_'+t); h.terminate(); h.wait()
+    # out of the toy box and back in, with a real mouse
+    send('PutAllAway'); h=subprocess.Popen([L,'--house','--tab','Toy box'],env=env,stderr=log); time.sleep(5); full('box')
+    w=[l.split() for l in run(M,'house').stdout.splitlines()]; print('house',w)
+    if w:
+        X,Y=float(w[0][0]),float(w[0][1])+28; out=lambda:[o['id'] for o in st()['out']]
+        x,y=X+168+24+20+(float(w[0][2])-168-24-20-40)*.25,Y+260
+        run(M,'click',str(X+80),str(Y+203)); q=subprocess.Popen([M,'drag',str(x),str(y),str(x+200),str(y+60)]); time.sleep(1.1); full('box_hand'); q.wait(); time.sleep(.8); ok('pulled and put straight back',not out(),out())
+        run(M,'click',str(x),str(y)); time.sleep(1); ok('a click takes one out',len(out())==1,out()); full('box_out')
+        run(M,'click',str(x),str(y)); time.sleep(1); ok('and another brings it home',not out(),out())
+    h.terminate(); h.wait()
     # a window to sit on, and to hide behind
     osa('tell application "Finder" to open home'); time.sleep(1); osa('tell application "Finder" to set bounds of front window to {250, 330, 850, 620}'); time.sleep(1)
     send('Place'); time.sleep(5); x,y=xy(); run(M,'drag',str(x),str(y-25),'560','305'); time.sleep(2.5); full('perched'); a=xy()
     osa('tell application "Finder" to set bounds of front window to {350, 400, 950, 690}'); time.sleep(2); full('carried'); print('perch',a,xy(),st()['doing'])
     send({'Dev':'do hide'}); time.sleep(9); full('hiding'); print('hiding:',st()['doing'])
+    osa('tell application "Finder" to activate'); time.sleep(1)
     osa('tell application "System Events" to keystroke "f" using {control down, command down}'); time.sleep(5); full('fullscreen'); print(run(M,'info').stdout.replace('\n',' ')); mem('full screen')
     a=cpu(); time.sleep(4); print('cost hidden',f'{100*(cpu()-a)/4:.1f}% of one core')
     osa('tell application "System Events" to keystroke "f" using {control down, command down}'); time.sleep(3); osa('tell application "Finder" to close every window')

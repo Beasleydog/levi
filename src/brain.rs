@@ -476,7 +476,7 @@ impl Game {
                 }
             }
             Cmd::PhotoMode => self.snap = true,
-            Cmd::Quit => {}
+            Cmd::Quit | Cmd::Box(..) => {}
             // checks only, never on a real save
             Cmd::Dev(d) if std::env::var_os("LEVI_DATA").is_some() => self.dev(&d),
             Cmd::Dev(_) => {}
@@ -539,6 +539,13 @@ impl Game {
         if !self.l.parked && self.l.todo.is_empty() {
             self.plan([Do::Spin(0.7), Do::Be(rig::SIT, 1.5)]);
         }
+    }
+
+    /// Dropped back in the box by hand.
+    pub fn stow(&mut self, id: u32) {
+        self.put_away(id);
+        self.snd.push(Snd::Thud);
+        self.dirty = true;
     }
 
     fn put_away(&mut self, id: u32) {

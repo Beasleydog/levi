@@ -600,7 +600,9 @@ fn listen() {
             let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
             let mut b = vec![];
             if (&s).take(65536).read_to_end(&mut b).is_ok() {
-                if let Ok(c) = serde_json::from_slice(&b) {
+                if b == b"?" {
+                    let _ = (&s).write_all(&crate::app::LINK.load(Ordering::Relaxed).to_le_bytes());
+                } else if let Ok(c) = serde_json::from_slice(&b) {
                     push(Ev::Cmd(c));
                     let _ = (&s).write_all(b"1");
                 }
@@ -621,6 +623,30 @@ pub fn send(c: &Cmd) -> bool {
         Ok(s.read(&mut b)? == 1)
     };
     go().unwrap_or(false)
+}
+
+/// What Levi's up to with your hand, for the House: see app::LINK.
+pub fn peek() -> u32 {
+    let go = || -> std::io::Result<u32> {
+        let mut s = UnixStream::connect(door())?;
+        s.set_read_timeout(Some(Duration::from_millis(60)))?;
+        s.write_all(b"?")?;
+        s.shutdown(std::net::Shutdown::Write)?;
+        let mut b = [0u8; 4];
+        s.read_exact(&mut b)?;
+        Ok(u32::from_le_bytes(b))
+    };
+    go().unwrap_or(0)
+}
+/// Whose ordinary window is in front at this spot?
+pub fn front_at(x: i32, y: i32) -> Option<u32> {
+    let me = std::process::id() as i64;
+    look(ON_SCREEN, 0).into_iter().find(|s| s.layer == 0 && s.pid != me && x >= s.r.left && x < s.r.right && y >= s.r.top && y < s.r.bottom).map(|s| s.pid as u32)
+}
+/// Desktop pixels to one of the House's points.
+pub fn house_scale(_: f32) -> f32 {
+    all_screens();
+    unit()
 }
 
 pub fn open_house() {

@@ -15,6 +15,9 @@ def cb(h,_):
     if b.value=="Levi's House": found.setdefault(p.value,h)
     return True
 u.EnumWindows(cb,0)
+if os.environ.get('SIZE'):
+    for h in found.values(): u.SetWindowPos(W.HWND(h),None,0,0,*map(int,os.environ['SIZE'].split('x')),0x16)
+    time.sleep(1.5)
 for t,p in ps:
     h=found.get(p.pid)
     if h:

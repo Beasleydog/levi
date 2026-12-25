@@ -172,6 +172,8 @@ pub enum Cmd {
     Seek,
     PhotoNow,
     PhotoMode,
+    /// where his toy box is on screen (left, top, right, bottom) and whose window that is
+    Box([i32; 4], u32),
     Quit,
     /// checks only
     Dev(String),

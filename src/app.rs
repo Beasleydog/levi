@@ -10,6 +10,7 @@ use crate::sound::{Player, Snd};
 use crate::win::{self, Windows, RECT};
 use crate::world::{Hold, World};
 use glam::{Mat4, Vec2, Vec3};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
@@ -65,7 +66,14 @@ struct App {
     scene: Scene,
     perch_boost: Instant,
     last_set: Option<(i32, i32)>,
+    toybox: Option<([i32; 4], u32)>,
+    over_box: (bool, Instant),
 }
+
+/// What the House wants to know many times a second: what's in your hand (its place in the
+/// catalogue plus one), whether letting go would put it in the box, and a count of changes.
+pub static LINK: AtomicU32 = AtomicU32::new(0);
+pub const OVER: u32 = 1 << 10;
 
 struct Beat {
     last: Instant,
@@ -130,7 +138,7 @@ impl App {
         let away = if g.s.last_seen == 0 { 24.0 } else { now_unix().saturating_sub(g.s.last_seen) as f32 / 3600.0 };
         wins.tray(true, "Levi");
         let past = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
-        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), perch_boost: past, last_set: None };
+        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), perch_boost: past, last_set: None, toybox: None, over_box: (false, past) };
         // he rested while you were away
         let n = &mut a.g.s.needs;
         n.energy = (n.energy + away * 0.12).min(1.0);
@@ -198,6 +206,7 @@ impl App {
             self.g.cursor_idle += dt;
         }
         self.point();
+        self.tell();
         if self.g.l.perch.is_some() {
             self.ride();
         }
@@ -457,6 +466,34 @@ impl App {
         }
     }
 
+    /// Would letting go here drop it in the toy box?
+    fn boxed(&self, id: u32) -> bool {
+        let (Some((r, pid)), Some(t)) = (self.toybox, self.g.w.get(id)) else { return false };
+        let p = self.g.w.cursor;
+        let inside = p.x >= r[0] as f32 && p.x < r[2] as f32 && p.y >= r[1] as f32 && p.y < r[3] as f32;
+        // a treat held out to him is for him, box or no box
+        inside && !(t.kind.cat == Cat::Food && self.g.on_him(p)) && win::front_at(p.x as i32, p.y as i32) == Some(pid)
+    }
+
+    /// Tell the House what's going on.
+    fn tell(&mut self) {
+        let held = match self.down {
+            Some((On::Thing(id), ..)) if self.dragging => self.g.w.get(id).map(|t| (id, t.kind.id)),
+            _ => None,
+        };
+        let now = LINK.load(Ordering::Relaxed);
+        let mut v = now & !(OVER * 2 - 1);
+        if let Some((id, name)) = held {
+            if self.over_box.1.elapsed() > Duration::from_millis(60) {
+                self.over_box = (self.boxed(id), Instant::now());
+            }
+            v |= catalog::ITEMS.iter().position(|i| i.id == name).map_or(0, |i| i as u32 + 1) | if self.over_box.0 { OVER } else { 0 };
+        }
+        if v != now {
+            LINK.store(v, Ordering::Relaxed);
+        }
+    }
+
     fn release(&mut self) {
         let Some((on, _, _)) = self.down.take() else { return };
         let was = std::mem::take(&mut self.dragging);
@@ -470,6 +507,10 @@ impl App {
                 self.g.put_down(ledge(feet.x, feet.y, ppu * 0.42).filter(|l| l.2 > top));
             }
             On::Levi => self.g.click(),
+            On::Thing(id) if was && self.boxed(id) => {
+                self.g.stow(id);
+                self.save(true);
+            }
             On::Thing(id) if was => self.g.w.throw(id),
             On::Thing(id) => self.g.poke(id),
             On::Photo(i) => {
@@ -521,6 +562,7 @@ impl App {
             Ev::Displays => self.displays(),
             Ev::Taskbar => self.wins.tray(true, "Levi"),
             Ev::Cmd(Cmd::Quit) | Ev::Quit => return false,
+            Ev::Cmd(Cmd::Box(r, pid)) => self.toybox = (r[2] > r[0]).then_some((r, pid)),
             // checks only: hide without waiting for a full screen window
             Ev::Cmd(Cmd::Dev(d)) if d == "hide" && std::env::var_os("LEVI_DATA").is_some() => self.hide_until = Some(Instant::now() + Duration::from_secs(12)),
             Ev::Cmd(c) => {
@@ -747,6 +789,8 @@ impl App {
             self.g.s.last_seen = now_unix();
             self.g.note();
             let _ = self.g.s.store();
+            // the House reads it again when this number moves
+            LINK.fetch_add(OVER * 2, Ordering::Relaxed);
         }
     }
 
