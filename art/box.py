@@ -1,6 +1,6 @@
 # python art/box.py : drags things between Levi's toy box and the desktop with a pretend mouse, and checks each trip
 import subprocess,json,time,os,math,ctypes as C,ctypes.wintypes as W
-u=C.windll.user32; u.SetProcessDPIAware(); D=os.path.abspath('art/out/run'); L=D+'/Levi_test.exe'; env=dict(os.environ,LEVI_DATA=D)
+u=C.windll.user32; u.SetProcessDPIAware(); D=os.path.abspath('art/out/run'); L=D+'/Levi_test.exe'; env=dict(os.environ,LEVI_DATA=D,LEVI_LINK='ws://localhost:1/ws')
 own={'old_soccer_ball':1,'tennis_ball':1,'collar':1,'kibble':3,'biscuit':5,'stick':1,'rope':1,'plush_duck':1,'frisbee':1,'bed':1,'bandana':1,'cheese':2,'santa_hat':1}
 d=json.load(open(D+'/save.json')); d.update(owned=own,out=[],coins=140,parked=False); d['needs']['food']=.2; d['settings']['size']=150.0; d['wearing']={'collar':0,'santa_hat':1}; json.dump(d,open(D+'/save.json','w'))
 def send(c): subprocess.run([L,'--send',json.dumps(c)],env=env)
@@ -18,6 +18,7 @@ def cb(h,_):
     return True
 u.EnumWindows(cb,0); h=W.HWND(found[0]); u.MoveWindow(h,60,60,996,739,True); u.SetForegroundWindow(h); time.sleep(.6)
 o=W.POINT(0,0); u.ClientToScreen(h,C.byref(o))
+u.SetCursorPos(o.x+600,o.y+690)  # Windows drops pretend clicks on a window the real pointer isn't over
 def post(m,x,y,w=0): u.PostMessageW(h,m,w,(int(y)<<16)|int(x)); time.sleep(.05)
 def hand(x,y,down,secs=0): dev(f'mouse {x+o.x:.0f} {y+o.y:.0f} {secs} {int(down)}')
 def pull(x,y):  # press on a picture in the House and start dragging
