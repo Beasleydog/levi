@@ -45,6 +45,9 @@ jobs:
           sh mac/build.sh
           tar -czf dist/Levi.tar.gz -C dist Levi.app
           test "$(dist/Levi.app/Contents/MacOS/Levi --build)" = "$LEVI_BUILD"
+      # nobody gets a Mac copy that has never run on one
+      - run: python3 -u art/smoke.py dist/Levi.app/Contents/MacOS/Levi
+        timeout-minutes: 4
       - uses: actions/upload-artifact@v4
         with:
           name: mac
