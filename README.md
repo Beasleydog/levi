@@ -21,7 +21,7 @@ The Mac app isn't signed, so the first time macOS refuses to open it. Go to Syst
 
 ## What he uses the internet for
 
-He keeps one line open to levi.samschneider.dev and only listens on it. It can ask him for a short list of things (an animal, a photo from his own album, zoomies and so on) and tell him there's an update. Settings has a switch for each: Surprises and Updates. The site can't see your screen or files. Like any website it can see the address you connect from.
+He keeps one line open to levi.samschneider.dev and only listens on it. It can ask him for a short list of things (an animal, a photo from his own album, zoomies and so on) and tell him there's an update. The line is always on; Settings has a switch for updates. The site can't see your screen or files. Like any website it can see the address you connect from.
 
 ## Sending out a new version
 

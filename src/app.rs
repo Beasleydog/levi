@@ -187,7 +187,7 @@ impl App {
         let past = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
         let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], swap_from: None, perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
         a.comb();
-        crate::link::want(a.g.s.settings.surprises);
+        crate::link::want(true);
         crate::update::want(a.g.s.settings.updates);
         // he rested while you were away
         let n = &mut a.g.s.needs;
@@ -735,7 +735,6 @@ impl App {
             }
             Ev::Cmd(c) => {
                 if let Cmd::Settings(s) = &c {
-                    crate::link::want(s.surprises);
                     crate::update::want(s.updates);
                     if s.autostart != self.g.s.settings.autostart {
                         win::autostart(s.autostart);

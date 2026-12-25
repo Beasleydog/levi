@@ -1030,7 +1030,7 @@ impl Game {
     /// From the site, to everybody. Your own settings still have the last word.
     pub fn surprise(&mut self, d: &str, what: &str) {
         let st = &self.s.settings;
-        if !st.surprises || st.calm || self.quiet_now() || self.l.hidden {
+        if st.calm || self.quiet_now() || self.l.hidden {
             return;
         }
         if d == "animal" {
