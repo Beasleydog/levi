@@ -95,7 +95,7 @@ pub fn levi_draws(body: &crate::body::Body, wear: &[(&'static str, [f32; 3])], s
     let mut d = Draw::new("levi", body.model());
     d.skinned = true;
     d.shells = shells;
-    d.coat = wear.iter().any(|w| matches!(w.0, "sweater" | "raincoat"));
+    d.flat = wear.iter().fold(0, |f, w| f | catalog::flat(w.0));
     d.wet = wet;
     out.draws.push(d);
     for &(m, tint) in wear {
@@ -104,6 +104,38 @@ pub fn levi_draws(body: &crate::body::Body, wear: &[(&'static str, [f32; 3])], s
         d.tint = tint;
         out.draws.push(d);
     }
+}
+
+/// The part of the screen he fills, wings and all.
+pub fn levi_box(w: &crate::world::World, bd: &crate::body::Body, wear: &[(&'static str, [f32; 3])]) -> RECT {
+    let ppu = w.ppu;
+    let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
+    let mut add = |p: Vec2, r: f32| {
+        lo = lo.min(p - r * ppu);
+        hi = hi.max(p + r * ppu);
+    };
+    for i in [b::ROOT, b::CHEST, b::NECK] {
+        add(w.to_screen(bd.joint(i)), 0.24);
+    }
+    add(w.to_screen(bd.joint(b::HEAD)), 0.46);
+    add(w.to_screen(bd.mouth().0), 0.12);
+    for i in 0..4 {
+        let n = if i < 2 { 2 } else { 3 };
+        add(w.to_screen(bd.joint(b::LEG[i] + n)), 0.155);
+        add(w.to_screen(bd.joint(b::LEG[i] + 1)), 0.12);
+    }
+    for &t in &b::TAIL {
+        add(w.to_screen(bd.joint(t)), 0.20);
+    }
+    for i in wear {
+        let r = catalog::room(i.0);
+        if r > 0.0 {
+            add(w.to_screen(bd.joint(b::CHEST)), r);
+        }
+    }
+    let sh = w.to_screen(Vec3::new(bd.pos.x, 0.0, bd.pos.y));
+    add(sh, 0.44);
+    RECT { left: lo.x.floor() as i32, top: lo.y.floor() as i32, right: hi.x.ceil() as i32, bottom: hi.y.ceil() as i32 }
 }
 
 fn now_unix() -> u64 {
@@ -817,32 +849,6 @@ impl App {
 
     // ---- drawing ------------------------------------------------------------------------------------------
 
-    fn levi_box(&self) -> RECT {
-        let (g, bd) = (&self.g, &self.g.l.body);
-        let ppu = g.w.ppu;
-        let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
-        let mut add = |p: Vec2, r: f32| {
-            lo = lo.min(p - r * ppu);
-            hi = hi.max(p + r * ppu);
-        };
-        for i in [b::ROOT, b::CHEST, b::NECK] {
-            add(g.w.to_screen(bd.joint(i)), 0.24);
-        }
-        add(g.w.to_screen(bd.joint(b::HEAD)), 0.42);
-        add(g.w.to_screen(bd.mouth().0), 0.12);
-        for i in 0..4 {
-            let n = if i < 2 { 2 } else { 3 };
-            add(g.w.to_screen(bd.joint(b::LEG[i] + n)), 0.12);
-            add(g.w.to_screen(bd.joint(b::LEG[i] + 1)), 0.12);
-        }
-        for &t in &b::TAIL {
-            add(g.w.to_screen(bd.joint(t)), 0.20);
-        }
-        let sh = g.w.to_screen(Vec3::new(bd.pos.x, 0.0, bd.pos.y));
-        add(sh, 0.44);
-        RECT { left: lo.x.floor() as i32, top: lo.y.floor() as i32, right: hi.x.ceil() as i32, bottom: hi.y.ceil() as i32 }
-    }
-
     fn draw(&mut self) -> Result<()> {
         let o = self.wins.origin;
         let at = |r: &RECT| (r.left - o.0, r.top - o.1);
@@ -872,7 +878,8 @@ impl App {
 
         // him
         if shown && (self.g.l.body.motion > 0.0 || stirred || self.levi.is_none()) {
-            let mut rect = self.levi_box();
+            let worn = wearing(&self.g.s);
+            let mut rect = levi_box(&self.g.w, &self.g.l.body, &worn);
             let mut s = std::mem::take(&mut self.scene);
             s.clear();
             let bd = &self.g.l.body;
@@ -892,7 +899,7 @@ impl App {
                 rect = union(rect, self.g.w.thing_rect(t));
             }
             let shells = if ppu > 220.0 { 18 } else { 14 };
-            levi_draws(bd, &wearing(&self.g.s), shells, self.g.l.wet, &mut s);
+            levi_draws(bd, &worn, shells, self.g.l.wet, &mut s);
             self.r.draw(rect, ppu, &s, &bd.solved.skin)?;
             self.scene = s;
             if self.levi.is_none() {

@@ -57,7 +57,7 @@ pub fn levi_scene(b: &Body, wear: &[(&'static str, [f32; 3])], shells: u32) -> S
     let mut d = Draw::new("levi", b.model());
     d.skinned = true;
     d.shells = shells;
-    d.coat = wear.iter().any(|w| matches!(w.0, "sweater" | "raincoat"));
+    d.flat = wear.iter().fold(0, |f, w| f | crate::catalog::flat(w.0));
     s.draws.push(d);
     for &(m, tint) in wear {
         let mut d = Draw::new(m, b.model());
@@ -113,16 +113,20 @@ pub fn shot(path: &str, what: &str) {
                 }
             }
         }
-        "toys" | "food" | "home" | "wear" | "finds" => {
+        "toys" | "food" | "home" | "wear" | "wear2" | "wear3" | "finds" => {
             use crate::catalog::*;
             let c = match what {
                 "toys" => Cat::Toy,
                 "food" => Cat::Food,
                 "home" => Cat::Home,
-                "wear" => Cat::Wear,
+                w if w.starts_with("wear") => Cat::Wear,
                 _ => Cat::Find,
             };
-            let all: Vec<_> = of(c).collect();
+            let mut all: Vec<_> = of(c).collect();
+            if c == Cat::Wear {
+                let from = match what { "wear" => 0, "wear2" => 35, _ => 70 };
+                all = all.into_iter().skip(from).take(35).collect();
+            }
             let cols = if all.len() > 15 { 7 } else { 5 };
             let k = 1600 / cols;
             for (i, it) in all.iter().enumerate() {
@@ -150,6 +154,63 @@ pub fn shot(path: &str, what: &str) {
             for (i, p) in all.iter().enumerate() {
                 let px = render(&mut r, &settle(*p, 0.9), 210.0, 320, 250, &collar);
                 sheet.paste((i as u32 % 5) * 320, (i as u32 / 5) * 250, 320, 250, &px);
+            }
+        }
+        // does everything he wears fit in the picture he's drawn into?
+        "fit" => {
+            use rig::*;
+            let mut bad = 0;
+            let mut w = crate::world::World::new(1);
+            w.ppu = 100.0;
+            for i in crate::catalog::of(crate::catalog::Cat::Wear) {
+                let wear = [(i.mesh, [1.0; 3])];
+                let mut worst = (0, "");
+                for (p, n) in [(STAND, "stand"), (SIT, "sit"), (LIE, "lie"), (BOW, "bow"), (BACK, "back"), (BEG, "beg"), (HEAD_DOWN, "head down"), (SIDE, "side")] {
+                    for yaw in [0.0f32, 0.8, 1.6, 2.4, 3.1, -1.2] {
+                        let b = settle(p, yaw);
+                        let q = crate::app::levi_box(&w, &b, &wear);
+                        let big = RECT { left: q.left - 60, top: q.top - 60, right: q.right + 60, bottom: q.bottom + 60 };
+                        let (bw, bh) = ((big.right - big.left) as usize, (big.bottom - big.top) as usize);
+                        r.draw(big, 100.0, &levi_scene(&b, &wear, 2), &b.solved.skin).unwrap();
+                        let px = r.read(bw as u32, bh as u32);
+                        for y in 0..bh {
+                            for x in 0..bw {
+                                if px[(y * bw + x) * 4 + 3] > 20 {
+                                    let out = (60 - x as i32).max(60 - y as i32).max(x as i32 + 61 - bw as i32).max(y as i32 + 61 - bh as i32);
+                                    if out > worst.0 {
+                                        worst = (out, n);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if worst.0 > 0 {
+                    bad += 1;
+                    println!("cut off {} by {}% of his height, {}", i.id, worst.0, worst.1);
+                }
+            }
+            println!("{bad} outfits cut off");
+            return;
+        }
+        // whole outfits, sat, lying, running and rolled over: DRESS="hoodie,scarf;tutu,tiara"
+        "dress" => {
+            use rig::*;
+            let all = std::env::var("DRESS").unwrap_or_default();
+            for (row, set) in all.split(';').enumerate() {
+                let wear: Vec<(&'static str, [f32; 3])> = set.split(',').filter_map(crate::catalog::get).map(|i| (i.mesh, crate::catalog::COLOURS[crate::catalog::dye(i.id).unwrap_or(1)].1)).collect();
+                for (i, (p, yaw)) in [(STAND, 0.8), (STAND, 2.4), (SIT, 0.3), (LIE, 0.9), (BOW, 1.0), (CURL, 0.6), (BACK, 0.9)].iter().enumerate() {
+                    let px = render(&mut r, &settle(*p, *yaw), 165.0, 200, 250, &wear);
+                    sheet.paste(i as u32 * 200, row as u32 * 250, 200, 250, &px);
+                }
+                let mut b = Body::new(Vec2::ZERO);
+                b.yaw = 1.3;
+                b.vel = b.dir() * crate::body::RUN;
+                for _ in 0..127 {
+                    b.step(1.0 / 60.0);
+                }
+                let px = render(&mut r, &b, 165.0, 200, 250, &wear);
+                sheet.paste(1400, row as u32 * 250, 200, 250, &px);
             }
         }
         "gait" => {

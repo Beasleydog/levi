@@ -42,7 +42,8 @@ try:
     for w,x in ((p,'Levi'),(q,'his House')):
         z=psutil.Process(w.pid); a=sum(z.cpu_times()[:2]); t=time.time(); time.sleep(3); print('cost',x,f'{100*(sum(z.cpu_times()[:2])-a)/(time.time()-t)/psutil.cpu_count():.2f}% of the computer, {z.memory_info().rss>>20} MB')
     # the closet: put the bandana on with a click; settings: pull him bigger
-    click(80,253); click(779,165); ok('click puts a bandana on','bandana' in st()['wearing'],list(st()['wearing'])); click(779,165); ok('click takes it off','bandana' not in st()['wearing'])
+    click(80,253); click(364,79); click(779,176); ok('click puts a bandana on','bandana' in st()['wearing'],list(st()['wearing'])); click(779,176); ok('click takes it off','bandana' not in st()['wearing'])
+    click(844,35); w=st()['wearing']; ok('all off',list(w)==['collar'],list(w)); click(913,35); click(913,35); w=st()['wearing']; ok('surprise me only uses what he owns',all(k in own for k in w),list(w)); shot('closet')
     was=st()['settings']['size']; click(80,403); time.sleep(.4); z=was*.7; x=192+764*.62+z*.36; y=18+236+6-z/2-z*.44
     post(0x200,x,y); time.sleep(.2); post(0x201,x,y,1)
     for k in range(1,9): post(0x200,x+k*6,y-k*4,1)

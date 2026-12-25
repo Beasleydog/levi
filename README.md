@@ -50,5 +50,6 @@ Anyone who has the app can see the photos in it.
 | `src\brain.rs`, `world.rs` | what he decides to do; toys and physics |
 | `src\house.rs`, `save.rs`, `catalog.rs` | the House, coins and goals, everything in the shop |
 | `art\levi.py`, `toys.py` | the models, built with Blender: `sh art/run.sh art/levi.py` |
+| `art\wardrobe.py` | his clothes: `sh art/wardrobe.sh`, then `sh art/wear.sh` for pictures of them |
 | `art\live.py`, `box.py`, `budget.py` | checks on a running copy: `python art/live.py`, `python art/budget.py target\release\Levi.exe` |
 | `site\` | the download page |

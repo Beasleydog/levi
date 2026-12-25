@@ -186,7 +186,7 @@ broccoli (he may refuse)
 **Outfits:** collars and tags · bandanas · sweaters · raincoat · bow tie · sunglasses · party hat ·
 Santa hat · antlers · cape · backpack
 
-That is 30 toys, 9 big items, 13 foods and 11 kinds of outfit. Outfits come in several colours.
+That is 30 toys, 9 big items, 13 foods and 102 outfits: hats, glasses, neckwear, clothes, wings and packs, shoes, and things for his tail. Outfits come in several colours.
 
 ---
 

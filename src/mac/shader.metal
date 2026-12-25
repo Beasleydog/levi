@@ -11,9 +11,12 @@ vertex VO vs(VI i [[stage_in]], uint shell [[instance_id]], constant Frame& fr [
     VO o; float3 n = i.n.xyz; float3 p = i.p;
     float h = ob.opt.y > 0 ? shell / ob.opt.y : 0;
     float3 rn = normalize(n);
-    // long where it's long, still short round the eyes and nose; pressed flat under a coat (ob.tint.w = 0)
+    // long where it's long, still short round the eyes and nose; pressed flat under clothes (ob.tint.w: 1 body, 2 paws, 4 head)
     float fur = i.m.x * (.030 + .044 * i.m.x);
-    if (ob.tint.w < .5 && i.p.y > .30 && i.p.y < .78 && i.p.z > -.40 && i.p.z < .40) fur = min(fur, .022);
+    float press = ob.tint.w, coat = fmod(press, 2.), hat = step(3.5, press), shoes = step(1.5, press - 4. * hat);
+    if (coat > .5 && i.p.y > .30 && i.p.y < .78 && i.p.z > -.40 && i.p.z < .40) { fur = min(fur, .010); p -= rn * .017; }
+    if (shoes > .5) fur = min(fur, .008 + .30 * max(0., i.p.y - .12));
+    if (hat > .5) fur = min(fur, .010 + .35 * max(0., .915 - i.p.y));
     // shorter where his tag and bandana hang, and trimmed above the eyes so he looks out from under it kindly
     float bib = length((i.p - float3(0, .565, .36)) * float3(1, .8, 1));
     fur = min(fur, .015 + .26 * max(0., bib - .10));

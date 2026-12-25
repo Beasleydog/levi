@@ -163,6 +163,97 @@ pub static ITEMS: &[Item] = &[
     wear("antlers", "Antlers", 95, "He's seen the reindeer on your other app. He's not impressed.", "antlers"),
     wear("cape", "Cape", 280, "Faster. He's sure of it.", "cape"),
     wear("backpack", "Backpack", 260, "Finds more coins when he digs.", "backpack"),
+    wear("beanie", "Beanie", 60, "Pulled down over the curls. Barely.", "beanie"),
+    wear("cap", "Paw Cap", 70, "His team is whoever has the ball.", "cap"),
+    wear("bucket_hat", "Bucket Hat", 65, "Festival season is all year.", "bucket_hat"),
+    wear("beret", "Beret", 85, "He paints. Mostly the floor.", "beret"),
+    wear("bow", "Hair Bow", 45, "Big. Unapologetic.", "bow"),
+    wear("flower_crown", "Flower Crown", 95, "Picked them himself. Dug, really.", "flower_crown"),
+    wear("bunny_ears", "Bunny Ears", 90, "One of them never stands up.", "bunny_ears"),
+    wear("cat_ears", "Cat Ears", 80, "A betrayal.", "cat_ears"),
+    wear("bee_antennae", "Bee Antennae", 70, "Boing.", "bee_antennae"),
+    wear("straw_hat", "Straw Hat", 75, "For lying in the sun professionally.", "straw_hat"),
+    wear("sombrero", "Sombrero", 160, "Shade for him and two friends.", "sombrero"),
+    wear("cowboy_hat", "Cowboy Hat", 170, "This desktop ain't big enough.", "cowboy_hat"),
+    wear("chef_hat", "Chef's Hat", 110, "Everything he makes is kibble.", "chef_hat"),
+    wear("sailor_hat", "Sailor Hat", 100, "Has been in a paddling pool.", "sailor_hat"),
+    wear("hard_hat", "Hard Hat", 90, "Digging in progress.", "hard_hat"),
+    wear("propeller_hat", "Propeller Hat", 130, "Hasn't taken off. Yet.", "propeller_hat"),
+    wear("graduation_cap", "Graduation Cap", 150, "Top of his class at Sit.", "graduation_cap"),
+    wear("headphones", "Headphones", 190, "Can't hear you. Never could.", "headphones"),
+    wear("witch_hat", "Witch Hat", 160, "He turned a squirrel into a faster squirrel.", "witch_hat"),
+    wear("wizard_hat", "Wizard Hat", 240, "Makes biscuits vanish.", "wizard_hat"),
+    wear("pirate_hat", "Pirate Hat", 220, "Buries treasure. Forgets where.", "pirate_hat"),
+    wear("viking_helmet", "Viking Helmet", 260, "He has come for your sandwich.", "viking_helmet"),
+    wear("top_hat", "Top Hat", 230, "A gentleman who eats socks.", "top_hat"),
+    wear("pumpkin_hat", "Pumpkin Hat", 120, "Hollowed out with love.", "pumpkin_hat"),
+    wear("frog_hat", "Frog Hat", 140, "It looks where he isn't looking.", "frog_hat"),
+    wear("mushroom_hat", "Mushroom Hat", 140, "Please don't lick it.", "mushroom_hat"),
+    wear("detective_hat", "Detective Hat", 200, "On the trail of whoever ate the cheese. It was him.", "detective_hat"),
+    wear("devil_horns", "Little Horns", 150, "Explains a lot.", "devil_horns"),
+    wear("unicorn_horn", "Unicorn Horn", 280, "He always suspected.", "unicorn_horn"),
+    wear("halo", "Halo", 350, "He'd like it noted he was asleep at the time.", "halo"),
+    wear("tiara", "Tiara", 500, "Every inch a princess.", "tiara"),
+    wear("crown", "Royal Crown", 900, "King of the sofa, Lord of the bottom left corner.", "crown"),
+    wear("film_glasses", "Film Glasses", 60, "Everything's in 3D. It already was.", "film_glasses"),
+    wear("eye_patch", "Eye Patch", 70, "Both eyes are fine.", "eye_patch"),
+    wear("round_glasses", "Round Glasses", 80, "He's read about squirrels.", "round_glasses"),
+    wear("disguise", "Clever Disguise", 120, "Who's this? We've never met him.", "disguise"),
+    wear("cat_eye_glasses", "Cat Eye Glasses", 125, "He objects to the name.", "cat_eye_glasses"),
+    wear("heart_glasses", "Heart Glasses", 130, "How he sees dinner.", "heart_glasses"),
+    wear("star_glasses", "Star Glasses", 135, "No autographs. Paws only.", "star_glasses"),
+    wear("ski_goggles", "Ski Goggles", 150, "Fastest dog on the rug.", "ski_goggles"),
+    wear("aviators", "Aviators", 160, "Has never flown. Won't discuss it.", "aviators"),
+    wear("monocle", "Monocle", 180, "Indeed.", "monocle"),
+    wear("jingle_collar", "Jingle Bells", 55, "You'll hear him coming. So will the squirrels.", "jingle_collar"),
+    wear("lei", "Flower Garland", 70, "Aloha.", "lei"),
+    wear("neck_tie", "Neck Tie", 85, "Back to back meetings, then a nap.", "neck_tie"),
+    wear("scarf", "Woolly Scarf", 90, "Knitted by someone who loves him.", "scarf"),
+    wear("spiked_collar", "Spiked Collar", 110, "Very tough. Still scared of the hoover.", "spiked_collar"),
+    wear("ruff", "Ruff", 130, "It's a pun. He doesn't get it.", "ruff"),
+    wear("medal", "Gold Medal", 200, "First place in being Levi.", "medal"),
+    wear("rescue_barrel", "Rescue Barrel", 210, "Full of gravy.", "rescue_barrel"),
+    wear("pearls", "Pearls", 240, "For clutching.", "pearls"),
+    wear("heart_locket", "Heart Locket", 260, "There's a tiny photo of a ball inside.", "heart_locket"),
+    wear("gold_chain", "Gold Chain", 320, "He bought this before a bed.", "gold_chain"),
+    wear("tshirt", "T-Shirt", 90, "Shirt, no trousers. Classic.", "tshirt"),
+    wear("striped_top", "Stripy Top", 110, "Off to buy a baguette. To carry it.", "striped_top"),
+    wear("tutu", "Tutu", 140, "His spin was already good.", "tutu"),
+    wear("life_jacket", "Life Jacket", 150, "The paddling pool is this deep.", "life_jacket"),
+    wear("flower_shirt", "Holiday Shirt", 160, "Out of office.", "flower_shirt"),
+    wear("football_shirt", "Football Shirt", 170, "Number one. Obviously.", "football_shirt"),
+    wear("pyjamas", "Starry Pyjamas", 190, "Naps, but on purpose.", "pyjamas"),
+    wear("christmas_jumper", "Christmas Jumper", 190, "Itchy. Worth it.", "christmas_jumper"),
+    wear("hoodie", "Hoodie", 200, "Cosy, with a hood he'll never put up.", "hoodie"),
+    wear("bee_suit", "Bumblebee Suit", 210, "Would like to chase himself.", "bee_suit"),
+    wear("ladybird_suit", "Ladybird Suit", 210, "Good luck, if he lands on you.", "ladybird_suit"),
+    wear("skeleton_suit", "Skeleton Suit", 220, "So many bones. He can't reach any.", "skeleton_suit"),
+    wear("puffer_vest", "Puffer Vest", 230, "Seventy percent dog, thirty percent duvet.", "puffer_vest"),
+    wear("dungarees", "Dungarees", 240, "Has a pocket for biscuits.", "dungarees"),
+    wear("hero_suit", "Hero Suit", 320, "Goes well with the cape.", "hero_suit"),
+    wear("tuxedo", "Tuxedo", 380, "Black tie. Black dog.", "tuxedo"),
+    wear("dinosaur_suit", "Dinosaur Suit", 420, "Rawr. Which is just woof, but bigger.", "dinosaur_suit"),
+    wear("space_suit", "Space Suit", 600, "One small step, then a nap.", "space_suit"),
+    wear("knight_armour", "Knight's Armour", 750, "Clanks. Defends the biscuits.", "knight_armour"),
+    wear("balloons", "Balloons", 160, "He weighs slightly too much. We checked.", "balloons"),
+    wear("bee_wings", "Bee Wings", 180, "Shouldn't be able to fly. Can't.", "bee_wings"),
+    wear("guitar", "Guitar", 290, "Knows one song. It's Woof.", "guitar"),
+    wear("turtle_shell", "Turtle Shell", 300, "He's not slow. It's just a look.", "turtle_shell"),
+    wear("butterfly_wings", "Butterfly Wings", 340, "He was a very hungry caterpillar.", "butterfly_wings"),
+    wear("teddy_rider", "Teddy Rider", 360, "Yee-haw.", "teddy_rider"),
+    wear("angel_wings", "Angel Wings", 400, "There's been some mistake.", "angel_wings"),
+    wear("dragon_wings", "Dragon Wings", 480, "Breath to match.", "dragon_wings"),
+    wear("jetpack", "Jetpack", 650, "Fuel: zoomies.", "jetpack"),
+    wear("socks", "Odd Socks", 60, "He didn't steal these ones.", "socks"),
+    wear("bunny_slippers", "Bunny Slippers", 120, "Silent. For fridge visits.", "bunny_slippers"),
+    wear("rain_boots", "Rain Boots", 130, "Puddles, prepare yourselves.", "rain_boots"),
+    wear("sneakers", "Sneakers", 180, "Four shoes. Think about the laces.", "sneakers"),
+    wear("moon_boots", "Moon Boots", 240, "One small step, times four.", "moon_boots"),
+    wear("cowboy_boots", "Cowboy Boots", 260, "Spurs that jingle, jangle.", "cowboy_boots"),
+    wear("roller_skates", "Roller Skates", 380, "What could go wrong.", "roller_skates"),
+    wear("tail_bow", "Tail Bow", 45, "It wags too.", "tail_bow"),
+    wear("tail_bells", "Tail Bells", 65, "A happiness alarm.", "tail_bells"),
+    wear("tail_lights", "Tail Lights", 90, "Borrowed from your other app.", "tail_lights"),
     // ---- odd things he finds
     find("find_sock", "An Odd Sock", "Left foot. The right one is still at large.", Box(0.05, 0.05, 0.05)),
     find("find_remote", "TV Remote", "So that's where it went.", Box(0.025, 0.012, 0.095)),
@@ -201,11 +292,44 @@ pub fn of(cat: Cat) -> impl Iterator<Item = &'static Item> {
 /// Where an outfit goes; one thing per place.
 pub fn slot(id: &str) -> &'static str {
     match id {
-        "collar" => "collar",
-        "bandana" | "bow_tie" => "neck",
-        "sweater" | "raincoat" | "cape" | "backpack" => "body",
-        "sunglasses" => "eyes",
+        "collar" | "collar_tint" => "collar",
+        "bandana" | "bow_tie" | "jingle_collar" | "lei" | "neck_tie" | "scarf" | "spiked_collar" | "ruff" | "medal" | "rescue_barrel" | "pearls" | "heart_locket" | "gold_chain" => "neck",
+        "sweater" | "raincoat" | "tshirt" | "striped_top" | "tutu" | "life_jacket" | "flower_shirt" | "football_shirt" | "pyjamas" | "christmas_jumper" | "hoodie" | "bee_suit" | "ladybird_suit" | "skeleton_suit" | "puffer_vest" | "dungarees" | "hero_suit" | "tuxedo" | "dinosaur_suit" | "space_suit" | "knight_armour" => "body",
+        "cape" | "backpack" | "balloons" | "bee_wings" | "guitar" | "turtle_shell" | "butterfly_wings" | "teddy_rider" | "angel_wings" | "dragon_wings" | "jetpack" => "back",
+        "sunglasses" | "film_glasses" | "eye_patch" | "round_glasses" | "disguise" | "cat_eye_glasses" | "heart_glasses" | "star_glasses" | "ski_goggles" | "aviators" | "monocle" => "eyes",
+        "socks" | "bunny_slippers" | "rain_boots" | "sneakers" | "moon_boots" | "cowboy_boots" | "roller_skates" => "feet",
+        "tail_bow" | "tail_bells" | "tail_lights" => "tail",
         _ => "head",
+    }
+}
+/// The closet's shelves, top to toe.
+pub const PLACES: [(&str, &str); 7] = [("head", "Hats"), ("eyes", "Glasses"), ("neck", "Neck"), ("body", "Clothes"), ("back", "Back"), ("feet", "Shoes"), ("tail", "Tail")];
+
+/// The colour it comes in, if it can be dyed.
+pub fn dye(id: &str) -> Option<usize> {
+    const DYES: &[(&str, usize)] = &[("collar", 0), ("bandana", 1), ("bow_tie", 1), ("sweater", 1), ("raincoat", 3), ("cape", 1), ("backpack", 6), ("party_hat", 8), ("beanie", 6), ("cap", 1), ("bucket_hat", 5), ("beret", 1), ("bow", 8), ("headphones", 1), ("cat_eye_glasses", 8), ("heart_glasses", 8), ("ski_goggles", 9), ("jingle_collar", 1), ("neck_tie", 6), ("scarf", 1), ("spiked_collar", 1), ("ruff", 1), ("heart_locket", 1), ("tshirt", 6), ("tutu", 8), ("football_shirt", 1), ("hoodie", 7), ("puffer_vest", 2), ("hero_suit", 1), ("butterfly_wings", 7), ("socks", 6), ("rain_boots", 3), ("sneakers", 1), ("roller_skates", 5), ("tail_bow", 1)];
+    DYES.iter().find(|d| d.0 == id).map(|d| d.1)
+}
+
+/// How far from his chest the big things reach.
+pub fn room(mesh: &str) -> f32 {
+    match mesh {
+        "balloons" => 0.74,
+        "angel_wings" => 0.82,
+        "dragon_wings" => 0.70,
+        "butterfly_wings" | "bee_wings" | "guitar" | "teddy_rider" => 0.56,
+        "tutu" | "jetpack" | "tuxedo" => 0.44,
+        _ => 0.0,
+    }
+}
+
+/// Where his fur lies flat under what he's wearing: 1 body, 2 paws, 4 the top of his head.
+pub fn flat(mesh: &str) -> u8 {
+    match slot(mesh) {
+        "body" => 1,
+        "feet" => 2,
+        "head" if !matches!(mesh, "party_hat" | "santa_hat" | "antlers" | "bow" | "flower_crown" | "bunny_ears" | "cat_ears" | "bee_antennae" | "headphones" | "devil_horns" | "unicorn_horn" | "halo" | "tiara") => 4,
+        _ => 0,
     }
 }
 

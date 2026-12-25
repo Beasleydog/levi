@@ -68,6 +68,8 @@ struct House {
     /// the outfit being looked at
     pick: Option<&'static str>,
     aside: bool,
+    /// which shelf of the closet
+    place: &'static str,
     tall: f32,
     /// going to or from your hand: where the hand was
     fly: HashMap<&'static str, Pos2>,
@@ -238,14 +240,28 @@ fn posed(p: rig::Pose, yaw: f32) -> Body {
 pub fn thumb(r: &mut Renderer, i: &'static Item) -> Option<ColorImage> {
     let mut s = Scene::default();
     if i.cat == Cat::Wear {
-        let b = posed(rig::SIT, 0.55);
-        let tint = catalog::COLOURS[if i.id == "collar" { 0 } else { 1 }].1;
+        // a good look at the thing itself: from behind for wings and tails, down low for shoes
+        let place = catalog::slot(i.id);
+        let (pose, yaw) = match place {
+            "body" => (rig::STAND, 0.85),
+            "back" => (rig::STAND, 2.35),
+            "tail" => (rig::STAND, 2.6),
+            "feet" => (rig::STAND, 0.6),
+            "eyes" => (rig::SIT, 0.35),
+            _ => (rig::SIT, 0.55),
+        };
+        let b = posed(pose, yaw);
+        let tint = catalog::COLOURS[catalog::dye(i.id).unwrap_or(1)].1;
         app::levi_draws(&b, &[(i.mesh, tint)], 12, 0.0, &mut s);
-        let whole = catalog::slot(i.id) == "body";
-        let ppu = if whole { 210.0 } else { 330.0 };
-        let c = if whole { V3::new(0.0, 0.42, 0.0) } else { b.joint(rig::b::HEAD) + V3::Y * 0.02 };
+        let (ppu, c, k) = match place {
+            "body" => (215.0, V3::new(0.0, 0.52, 0.0), 128.0),
+            "back" => (215.0, V3::new(0.0, 0.62, 0.0), 128.0),
+            "feet" => (330.0, V3::new(0.0, 0.17, 0.0), 118.0),
+            "tail" => (420.0, b.joint(rig::b::TAIL[1]) + V3::Y * 0.03, 118.0),
+            "neck" | "collar" => (330.0, b.joint(rig::b::HEAD) - V3::Y * 0.10, 118.0),
+            _ => (330.0, b.joint(rig::b::HEAD) + V3::Y * if place == "head" { 0.08 } else { 0.0 }, 118.0),
+        };
         let (x, y) = (c.x * ppu, (c.z * cam().0 - c.y * cam().1) * ppu);
-        let k = if whole { 130.0 } else { 118.0 };
         let rect = RECT { left: (x - k) as i32, top: (y - k) as i32, right: (x + k) as i32, bottom: (y + k) as i32 };
         return trimmed(r, rect, ppu, &s, &b.solved.skin);
     }
@@ -388,7 +404,7 @@ impl House {
             // the pictures down the side first
             let first = |i: &&Item| matches!(i.id, "old_soccer_ball" | "santa_hat" | "find_photo_cat");
             catalog::ITEMS.iter().rev().filter(|i| !first(i)).chain(catalog::ITEMS.iter().filter(first)).collect()
-        }, toast: None, try_on: None, snaps: vec![], rx: None, photo_count: 0, edited: None, woke: Instant::now(), moods: vec![], more: false, link: 0, polled: Instant::now(), told: None, moved: HashMap::new(), pick: None, aside, tall: 1.0, fly: HashMap::new(), hand_at: Pos2::ZERO }
+        }, toast: None, try_on: None, snaps: vec![], rx: None, photo_count: 0, edited: None, woke: Instant::now(), moods: vec![], more: false, link: 0, polled: Instant::now(), told: None, moved: HashMap::new(), pick: None, aside, place: "head", tall: 1.0, fly: HashMap::new(), hand_at: Pos2::ZERO }
     }
     fn ask(&mut self, c: Cmd) {
         if !win::send(&c) {
@@ -461,7 +477,7 @@ impl House {
             let mut wear = app::wearing(&self.s);
             if let Some(i) = self.try_on.and_then(catalog::get) {
                 wear.retain(|w| catalog::ITEMS.iter().find(|q| q.mesh == w.0).is_none_or(|q| catalog::slot(q.id) != catalog::slot(i.id)));
-                wear.push((i.mesh, catalog::COLOURS[1].1));
+                wear.push((i.mesh, catalog::COLOURS[catalog::dye(i.id).unwrap_or(1)].1));
             }
             // room for whatever's on his head
             let hat = wear.iter().any(|w| catalog::ITEMS.iter().any(|i| i.mesh == w.0 && i.cat == Cat::Wear && catalog::slot(i.id) == "head"));
@@ -595,8 +611,14 @@ impl House {
                 }
             }
         });
+        if self.shelf == Cat::Wear {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                self.places(ui);
+            });
+        }
         let month = win::clock().1;
-        let mut items: Vec<_> = catalog::of(self.shelf).filter(|i| i.price > 0 || i.cat == Cat::Food).collect();
+        let mut items: Vec<_> = catalog::of(self.shelf).filter(|i| (i.price > 0 || i.cat == Cat::Food) && (i.cat != Cat::Wear || self.on_shelf(i))).collect();
         items.sort_by_key(|i| (i.cat != Cat::Food && self.s.has(i.id) > 0, i.price));
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             self.grid(ui, items, |h, ui, i, w| {
@@ -781,11 +803,88 @@ impl House {
         }
     }
 
+    /// The next thing to take a picture of. Clothes wait until you go and look at them.
+    fn next_picture(&mut self) -> Option<&'static Item> {
+        let clothes = self.tab == Tab::Closet || self.tab == Tab::Shop && self.shelf == Cat::Wear;
+        let k = if clothes {
+            // the shelf you're looking at first
+            self.todo.iter().rposition(|i| i.cat == Cat::Wear && self.on_shelf(i)).or(self.todo.len().checked_sub(1))
+        } else {
+            self.todo.iter().rposition(|i| i.cat != Cat::Wear || i.id == "santa_hat")
+        }?;
+        Some(self.todo.remove(k))
+    }
+
+    /// Hats, glasses, neck... The closet and the shop share these.
+    fn places(&mut self, ui: &mut Ui) {
+        for (id, name) in catalog::PLACES {
+            let g = ui.painter().layout_no_wrap(name.into(), FontId::new(14.5, FontFamily::Name("bold".into())), INK);
+            let (r, q) = ui.allocate_exact_size(vec2(g.size().x + 26.0, 32.0), Sense::click());
+            let on = self.place == id;
+            ui.painter().rect_filled(r, 16, if on { TAG } else if q.hovered() { Color32::from_rgb(226, 216, 197) } else { Color32::from_rgb(236, 229, 214) });
+            ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, if on { Color32::WHITE } else { INK });
+            if q.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                self.place = id;
+            }
+        }
+    }
+    fn on_shelf(&self, i: &Item) -> bool {
+        let p = catalog::slot(i.id);
+        (if p == "collar" { "neck" } else { p }) == self.place
+    }
+    /// Something new from what he owns.
+    fn surprise(&mut self) {
+        let mut n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as usize);
+        let mut roll = |k: usize| {
+            n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (n >> 33) % k
+        };
+        for (place, _) in catalog::PLACES {
+            let own: Vec<_> = catalog::of(Cat::Wear).filter(|i| catalog::slot(i.id) == place && self.s.has(i.id) > 0).collect();
+            let was: Vec<String> = self.s.wearing.keys().filter(|k| catalog::slot(k) == place).cloned().collect();
+            for w in was {
+                self.s.wearing.remove(&w);
+                self.ask(Cmd::TakeOff(w));
+            }
+            // not everything at once, or he's just a pile of laundry
+            if !own.is_empty() && roll(10) < 6 {
+                let i = own[roll(own.len())];
+                let c = if catalog::dye(i.id).is_some() { roll(catalog::COLOURS.len()) } else { 1 };
+                self.s.wearing.insert(i.id.into(), c);
+                self.ask(Cmd::Wear(i.id.into(), c));
+            }
+        }
+        self.pick = None;
+    }
+
     fn closet(&mut self, ui: &mut Ui) {
-        const DYED: [&str; 8] = ["collar", "bandana", "bow_tie", "sweater", "raincoat", "cape", "backpack", "party_hat"];
         let month = win::clock().1;
-        ui.label(bold("Closet", 25.0));
-        ui.label(soft("Click something to put it on him, or drag it over. Click again to take it off."));
+        ui.horizontal(|ui| {
+            ui.label(bold("Closet", 25.0));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Surprise me").on_hover_text("Something from what he owns").clicked() {
+                    self.surprise();
+                }
+                let some = self.s.wearing.keys().any(|k| k != "collar");
+                if ui.add_enabled(some, Button::new("All off")).clicked() {
+                    for k in self.s.wearing.keys().filter(|k| *k != "collar").cloned().collect::<Vec<_>>() {
+                        self.s.wearing.remove(&k);
+                        self.ask(Cmd::TakeOff(k));
+                    }
+                    self.pick = None;
+                }
+            });
+        });
+        let before = self.place;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            self.places(ui);
+        });
+        if self.place != before {
+            self.pick = None;
+            // he turns to show you where it goes
+            self.turn = match self.place { "back" => 2.5, "tail" => 2.75, "body" => 0.8, _ => 0.4 };
+        }
         ui.add_space(4.0);
         let pick = self.pick.and_then(catalog::get);
         ui.horizontal_top(|ui| {
@@ -813,7 +912,7 @@ impl House {
                                 ui.label(soft(format!("{} more coins to go", cost - self.s.coins)));
                             }
                         });
-                    } else if DYED.contains(&i.id) {
+                    } else if catalog::dye(i.id).is_some() {
                         ui.spacing_mut().item_spacing.x = 7.0;
                         let on = self.s.wearing.get(i.id).copied();
                         for (k, (name, c)) in catalog::COLOURS.iter().enumerate() {
@@ -837,9 +936,9 @@ impl House {
             }).inner;
             // something he doesn't own yet goes on in the mirror only
             self.try_on = pick.filter(|i| self.s.has(i.id) == 0).map(|i| i.id);
-            ui.vertical(|ui| ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let mut all: Vec<&'static Item> = catalog::of(Cat::Wear).collect();
-                all.sort_by_key(|i| self.s.has(i.id) == 0);
+            ui.vertical(|ui| ScrollArea::vertical().id_salt(self.place).auto_shrink(false).show(ui, |ui| {
+                let mut all: Vec<&'static Item> = catalog::of(Cat::Wear).filter(|i| self.on_shelf(i)).collect();
+                all.sort_by_key(|i| (self.s.has(i.id) == 0, i.price));
                 let gap = 10.0;
                 let z = (ui.available_width() - 6.0 - gap * 2.0) / 3.0;
                 ui.spacing_mut().item_spacing = Vec2::splat(gap);
@@ -852,7 +951,7 @@ impl House {
                         p.rect(r, 14, if on { SKY } else if q.hovered() { DIM } else { CARD }, if on || self.pick == Some(i.id) { Stroke::new(2.0_f32, TAG) } else { Stroke::new(1.0_f32, LINE) }, StrokeKind::Inside);
                         let c = pos2(r.center().x, r.top() + z / 2.0 + 2.0);
                         if let Some(t) = self.thumbs.get(i.id) {
-                            p.image(t.id(), Rect::from_center_size(c, Vec2::splat(z - 22.0)), FULL, if own { Color32::WHITE } else { Color32::from_white_alpha(150) });
+                            p.image(t.id(), Rect::from_center_size(c, Vec2::splat(z - 22.0)), FULL, if own { Color32::WHITE } else { Color32::from_white_alpha(215) });
                         }
                         let foot = pos2(r.center().x, r.bottom() - 15.0);
                         if own {
@@ -882,7 +981,7 @@ impl House {
                             } else {
                                 self.pick = Some(i.id);
                                 if own && !on {
-                                    let c = if i.id == "collar" { 0 } else { 1 };
+                                    let c = catalog::dye(i.id).unwrap_or(1);
                                     self.s.wearing.retain(|k, _| catalog::slot(k) != catalog::slot(i.id));
                                     self.s.wearing.insert(i.id.into(), c);
                                     self.ask(Cmd::Wear(i.id.into(), c));
@@ -1186,20 +1285,21 @@ impl eframe::App for House {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.refresh();
         // a few pictures at a time, so the window opens straight away
+        let next: Vec<_> = (0..4).map_while(|_| self.next_picture()).collect();
         if let Some(r) = &mut self.r {
-            if self.moods.len() < MOODS.len() && self.todo.len() < 60 {
+            if self.moods.len() < MOODS.len() {
                 if let Some(img) = mood_picture(r, self.moods.len()) {
                     self.moods.push(ctx.load_texture("mood", img, TextureOptions::LINEAR));
                 }
                 ctx.request_repaint();
             }
-            for _ in 0..4 {
-                let Some(i) = self.todo.pop() else { break };
+            let more = !next.is_empty();
+            for i in next {
                 if let Some(img) = thumb(r, i) {
                     self.thumbs.insert(i.id, ctx.load_texture(i.id, img, TextureOptions::LINEAR));
                 }
             }
-            if !self.todo.is_empty() {
+            if more {
                 ctx.request_repaint();
             } else if self.tab != Tab::Levi && self.tab != Tab::Closet {
                 r.trim(|_| false);
