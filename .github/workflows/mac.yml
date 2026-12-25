@@ -28,12 +28,12 @@ jobs:
         run: |
           mkdir -p art/out/run
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          if [ "$GITHUB_REF_NAME" = mac-release ]; then sh mac/build.sh; else sh mac/build.sh fast; fi 2>&1 | tee art/out/run/build.txt
+          if [ "$GITHUB_REF_NAME" = mac-release ]; then sh mac/build.sh; else LEVI_FEATURES="--features dev" sh mac/build.sh fast; fi 2>&1 | tee art/out/run/build.txt
           test -f dist/Levi.dmg
       - name: Tests and pictures
         if: always()
         run: |
-          (cargo test --profile fast 2>&1 | tail -60 > art/out/run/tests.txt) || true
+          (cargo test --profile fast --features dev 2>&1 | tail -60 > art/out/run/tests.txt) || true
           L=dist/Levi.app/Contents/MacOS/Levi
           for w in wear poses items; do $L --shot art/out/run/$w.bmp $w 2>> art/out/run/shots.txt || echo "failed $w $?" >> art/out/run/shots.txt; done
           for f in art/out/run/*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" >/dev/null && rm "$f"; done
@@ -41,7 +41,13 @@ jobs:
         if: always()
         run: |
           python3 -u mac/check.py > art/out/run/check.txt 2>&1 || true
-          LEVI_EXE=dist/Levi.app/Contents/MacOS/Levi LEVI_SCREEN=$(art/out/mouse info | awk 'NR==1{print $1*$3"x"$2*$3}') LEVI_SCALE=$(art/out/mouse info | awk 'NR==1{print $3}') python3 -u art/live.py > art/out/run/live.txt 2>&1 || true
+          mkdir -p art/out/run/photos && cp art/out/run/wear.png art/out/run/poses.png art/out/run/photos/
+          export LEVI_EXE=dist/Levi.app/Contents/MacOS/Levi
+          # once as it is, and once pretending the screen is a sharp one
+          for k in 1 2; do
+            LEVI_UNIT=$k LEVI_SCALE=$k LEVI_SCREEN=$(art/out/mouse info | awk -v k=$k 'NR==1{print $1*k"x"$2*k}') python3 -u art/live.py > art/out/run/live$k.txt 2>&1 || true
+            for f in drag park fetch tug photo; do mv art/out/run/live_$f.png art/out/run/live${k}_$f.png || true; done
+          done
           cp ~/Library/Logs/DiagnosticReports/Levi* art/out/run/ 2>/dev/null || true
       - name: Hand it over
         if: always()

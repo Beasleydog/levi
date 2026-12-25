@@ -8,7 +8,7 @@ A=dist/Levi.app
 rm -rf "$A" dist/Levi.dmg dist/dmg
 mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources" dist/dmg dist/levi.iconset
 if [ "$1" = fast ]; then
-  cargo build --profile fast
+  cargo build --profile fast $LEVI_FEATURES
   cp target/fast/Levi "$A/Contents/MacOS/Levi"
 else
   cargo build --release --target aarch64-apple-darwin

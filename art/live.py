@@ -21,7 +21,7 @@ def shot(n,x,y,w=520,h=400):
 ok=lambda n,c,i='':print(('ok   ' if c else 'FAIL '),n,i)
 p=subprocess.Popen([os.path.abspath(L)],env=env,stderr=open(D+'/log.txt','w')); time.sleep(3)
 try:
-    dev('mouse 960 500 0 0'); send('PutAllAway'); send('Come'); time.sleep(3)
+    dev('all'); dev('mouse 960 500 0 0'); send('PutAllAway'); send('Come'); time.sleep(3)
     dev('mouse levi 0 0 0'); time.sleep(.3)   # hover
     dev('mouse levi 0 0 1'); time.sleep(.2); dev('mouse 1400 420 0.7 1'); time.sleep(.6); shot('drag',1400*W/1920,470*H/1080); time.sleep(.4)
     dev('mouse 1400 420 0 0'); time.sleep(.6); a=xy(); ok('drag him somewhere',abs(a[0]-1400*W/1920)<220*K,a)
@@ -29,11 +29,13 @@ try:
     s=st(); ok('dropped at the bottom he parks',s['parked'],xy(s)); shot('park',*xy(s))
     dev('mouse levi 0 0 0'); time.sleep(.2); dev('mouse levi 0 0 1'); time.sleep(.08); dev('mouse levi 0 0 0'); time.sleep(.6); ok('a click gets him up',not st()['parked'])
     send({'TakeOut':['tennis_ball',False]}); time.sleep(2.2)
-    c=st(); before=c['stats'].get('Fetch',0)
-    dev('clear'); dev('mouse tennis_ball 0 0 0'); time.sleep(.15); dev('mouse tennis_ball 0 0 1'); time.sleep(.3); dev('mouse 1500 300 0.45 1'); time.sleep(.38); dev('mouse 1560 280 0 0')
-    t=time.time(); s=c
-    while s['stats'].get('Fetch',0)==before and time.time()-t<16: time.sleep(.5); s=st()
-    ok('throw, fetch, get paid',s['stats'].get('Fetch',0)>before,f"{s['coins']-c['coins']} coins in {time.time()-t:.0f}s"); shot('fetch',*xy(s))
+    for go in range(3):    # he plays keep-away now and then
+        c=st(); before=c['stats'].get('Fetch',0)
+        dev('clear'); dev('mouse tennis_ball 0 0 0'); time.sleep(.15); dev('mouse tennis_ball 0 0 1'); time.sleep(.3); dev('mouse 1500 300 0.45 1'); time.sleep(.38); dev('mouse 1560 280 0 0')
+        t=time.time(); s=c
+        while s['stats'].get('Fetch',0)==before and time.time()-t<18: time.sleep(.5); s=st()
+        if s['stats'].get('Fetch',0)>before: break
+    ok('throw, fetch, get paid',s['stats'].get('Fetch',0)>before,f"{s['coins']-c['coins']} coins in {time.time()-t:.0f}s, throw {go+1}"); shot('fetch',*xy(s))
     send({'TakeOut':['rope',False]}); time.sleep(1.5); dev('mouse rope 0 0 0'); time.sleep(.15); dev('mouse rope 0 0 1'); time.sleep(.2); dev('mouse 1000 600 0.5 1'); time.sleep(3.5)
     for i in range(4): dev(f'mouse {1000+(-1)**i*140} 600 0.35 1'); time.sleep(.35)
     s=st(); shot('tug',1000*W/1920,600*H/1080); ok('takes the rope',True,s['doing']); dev('mouse 1000 600 0 0')

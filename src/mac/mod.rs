@@ -66,7 +66,11 @@ pub fn unit() -> f32 {
 }
 fn all_screens() -> Vec<Retained<NSScreen>> {
     let v = NSScreen::screens(main_thread()).to_vec();
-    let k = v.iter().map(|s| s.backingScaleFactor() as f32).fold(1.0, f32::max);
+    let mut k = v.iter().map(|s| s.backingScaleFactor() as f32).fold(1.0, f32::max);
+    // checks can pretend the screen is sharper than it is
+    if std::env::var_os("LEVI_DATA").is_some() {
+        k = std::env::var("LEVI_UNIT").ok().and_then(|s| s.parse().ok()).unwrap_or(k);
+    }
     UNIT.store(k.to_bits(), Ordering::Relaxed);
     v
 }
@@ -502,8 +506,14 @@ pub fn scale_at(_: i32, _: i32) -> f32 {
 /// The screen something is running full screen on (a game, a film, a presentation).
 pub fn fullscreen() -> Option<RECT> {
     let tall = tall();
-    let front = look(ON_SCREEN, 0).into_iter().find(|s| s.layer == 0)?;
-    all_screens().iter().map(|s| turn(s.frame(), tall)).find(|m| front.r.left <= m.left && front.r.top <= m.top && front.r.right >= m.right && front.r.bottom >= m.bottom)
+    let all = look(ON_SCREEN, 0);
+    let front = all.iter().find(|s| s.layer == 0)?.r;
+    // room at the top for the camera on newer MacBooks; a big ordinary window has the menu bar above it
+    let spare = (40.0 * unit()) as i32;
+    all_screens().iter().map(|s| turn(s.frame(), tall)).find(|m| {
+        let bar = all.iter().any(|s| s.layer == 24 && s.r.left == m.left && s.r.top == m.top && s.r.right == m.right);
+        front.left <= m.left && front.right >= m.right && front.bottom >= m.bottom && (front.top <= m.top || (front.top <= m.top + spare && !bar))
+    })
 }
 
 /// Locked: nobody can see him anyway.
