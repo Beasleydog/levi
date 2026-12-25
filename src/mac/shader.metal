@@ -147,6 +147,7 @@ fragment float4 qps(QO i [[stage_in]], texture2d<float> tex [[texture(0)]], samp
     else if (k == 12) { a = tex.sample(smp, i.uv).r; }                                                           // letters
     else if (k == 13) { float2 q = abs(u) * float2(i.k.y, 1) - float2(i.k.y, 1) + .16; float d = length(max(q, float2(0))) + min(max(q.x, q.y), 0.) - .16; a = edge(d); } // rounded card
     else if (k == 14) { float2 p = float2(u.x * (1.0 + .55 * u.y), u.y); a = edge(length(p) - .8); c += .3 * saturate(-u.x - .1); } // drop
+    else if (k == 16) { float r = i.k.x - 16; float2 q = abs(u) * float2(i.k.y, 1) - float2(i.k.y, 1) + r; float d = length(max(q, float2(0))) + min(max(q.x, q.y), 0.) - r; a = edge(d); } // a panel
     else if (k == 15) { float t = floor(i.uv.x), g, r;                              // splat
         float2 v = float2(fract(i.uv.x) * 2 - 1, u.y); g = atan2(v.y, v.x); r = length(v);
         float d = r - (.52 + .13 * sin(g * 5 + t) + .10 * sin(g * 3 + t * 2.3) + .07 * sin(g * 9 - t * 1.7));

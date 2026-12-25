@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::*;
+use std::sync::atomic::{AtomicU32, Ordering};
 use windows::Win32::System::StationsAndDesktops::*;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows::Win32::System::Threading::*;
@@ -84,6 +85,60 @@ unsafe extern "system" fn control_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
     LRESULT(0)
 }
 
+/// What the pointer looks like while it's on something of his.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Hand {
+    Point = 0,
+    Open = 1,
+    Arrow = 2,
+}
+static LOOK: AtomicU32 = AtomicU32::new(0);
+static KEY: AtomicU32 = AtomicU32::new(0);
+/// Did we get Ctrl+Alt+L, or has something else got it?
+pub fn hotkey() -> bool {
+    KEY.load(Ordering::Relaxed) == 1
+}
+pub fn hand(h: Hand) {
+    LOOK.store(h as u32, Ordering::Relaxed);
+}
+/// An open hand, which Windows hasn't got one of.
+fn open_hand() -> HCURSOR {
+    unsafe {
+        let n = GetSystemMetrics(SM_CXCURSOR).clamp(32, 128);
+        let k = n as f32 / 32.0;
+        // fingers, thumb and palm, as thick lines
+        let bones: [((f32, f32), (f32, f32), f32); 7] = [((10.6, 8.0), (11.8, 16.0), 1.9), ((14.8, 5.6), (15.0, 16.0), 1.9), ((19.0, 6.6), (18.2, 16.0), 1.9), ((22.8, 9.8), (21.0, 17.0), 1.8), ((6.6, 15.8), (11.6, 21.0), 1.9), ((14.0, 19.6), (18.6, 19.0), 5.0), ((15.0, 22.6), (18.4, 22.4), 4.6)];
+        let mut px = vec![0u8; (n * n * 4) as usize];
+        for y in 0..n {
+            for x in 0..n {
+                let p = ((x as f32 + 0.5) / k, (y as f32 + 0.5) / k);
+                let d = bones.iter().map(|(a, b, r)| {
+                    let (e, q) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
+                    let t = ((q.0 * e.0 + q.1 * e.1) / (e.0 * e.0 + e.1 * e.1)).clamp(0.0, 1.0);
+                    ((q.0 - e.0 * t).powi(2) + (q.1 - e.1 * t).powi(2)).sqrt() - r
+                }).fold(f32::MAX, f32::min) * k;
+                let (skin, edge) = ((0.5 - d).clamp(0.0, 1.0), (0.5 - (d - 1.3 * k)).clamp(0.0, 1.0));
+                let i = ((y * n + x) * 4) as usize;
+                let c = if edge > 0.0 { (255.0 * skin / edge) as u8 } else { 0 };
+                px[i..i + 4].copy_from_slice(&[c, c, c, (edge * 255.0) as u8]);
+            }
+        }
+        let bmi = BITMAPV5HEADER { bV5Size: std::mem::size_of::<BITMAPV5HEADER>() as u32, bV5Width: n, bV5Height: -n, bV5Planes: 1, bV5BitCount: 32, bV5Compression: BI_BITFIELDS, bV5RedMask: 0xFF0000, bV5GreenMask: 0xFF00, bV5BlueMask: 0xFF, bV5AlphaMask: 0xFF000000, ..Default::default() };
+        let mut bits = std::ptr::null_mut();
+        let point = LoadCursorW(None, IDC_HAND).unwrap_or_default();
+        let Ok(col) = CreateDIBSection(None, &bmi as *const _ as *const BITMAPINFO, DIB_RGB_COLORS, &mut bits, None, 0) else { return point };
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
+        let mask = CreateBitmap(n, n, 1, 1, None);
+        let c = CreateIconIndirect(&ICONINFO { fIcon: false.into(), xHotspot: (16.0 * k) as u32, yHotspot: (14.0 * k) as u32, hbmMask: mask, hbmColor: col });
+        let _ = DeleteObject(col);
+        let _ = DeleteObject(mask);
+        c.map(|c| HCURSOR(c.0)).unwrap_or(point)
+    }
+}
+thread_local! {
+    static HANDS: [HCURSOR; 3] = unsafe { [LoadCursorW(None, IDC_HAND).unwrap_or_default(), open_hand(), LoadCursorW(None, IDC_ARROW).unwrap_or_default()] };
+}
+
 unsafe extern "system" fn hand_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -97,6 +152,10 @@ unsafe extern "system" fn hand_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         // something took the mouse away: treat it as letting go
         WM_CAPTURECHANGED if lp.0 != h.0 as isize => push(Ev::Release),
         WM_RBUTTONUP => push(Ev::Right),
+        WM_SETCURSOR => {
+            SetCursor(HANDS.with(|h| h[LOOK.load(Ordering::Relaxed) as usize % 3]));
+            return LRESULT(1);
+        }
         WM_MOUSEWHEEL => push(Ev::Wheel((wp.0 >> 16) as i16 as i32)),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         _ => return DefWindowProcW(h, m, wp, lp),
@@ -146,7 +205,7 @@ impl Windows {
             let mut s = Windows { control, overlay, hand, hand_up: false, origin: (0, 0), icon };
             s.fit();
             let _ = ShowWindow(overlay, SW_SHOWNOACTIVATE);
-            let _ = RegisterHotKey(control, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'L' as u32);
+            KEY.store(RegisterHotKey(control, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'L' as u32).is_ok() as u32, Ordering::Relaxed);
             Ok(s)
         }
     }
@@ -487,10 +546,15 @@ fn name() -> PCWSTR {
     if checking() { w!("Levi check") } else { w!("Levi") }
 }
 pub fn only_one() -> Option<Only> {
-    let name = if checking() { w!("Local\\LeviScreen.Check") } else { w!("Local\\LeviScreen.Overlay") };
+    // each save folder has a Levi of its own, so checks can run side by side
+    let name = match std::env::var("LEVI_DATA") {
+        Ok(d) => format!("Local\\LeviScreen.Check.{:x}", d.to_lowercase().replace('\\', "/").bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ b as u64)),
+        Err(_) => "Local\\LeviScreen.Overlay".into(),
+    };
+    let name = HSTRING::from(name);
     unsafe {
         SetLastError(WIN32_ERROR(0));
-        let m = CreateMutexW(None, false, name).ok()?;
+        let m = CreateMutexW(None, false, &name).ok()?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // hanging on to it would keep it taken after the other one leaves
             let _ = CloseHandle(m);
@@ -535,6 +599,14 @@ pub fn house_scale(ppp: f32) -> f32 {
 
 pub const HOUSE: PCWSTR = w!("Levi's House");
 pub fn open_house() {
+    open_house_at("")
+}
+/// The House, at this page.
+pub fn open_house_at(page: &str) {
+    if !page.is_empty() {
+        // one that's open already looks for this
+        let _ = std::fs::write(crate::save::dir().join("page"), page);
+    }
     unsafe {
         if let Ok(h) = FindWindowW(None, HOUSE) {
             if !h.is_invalid() {

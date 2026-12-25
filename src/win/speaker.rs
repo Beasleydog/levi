@@ -24,15 +24,27 @@ impl Voice {
             Some(Voice { out, hdr, _pcm: pcm })
         }
     }
-    /// Finished? Then the device is closed as well.
-    pub fn done(&mut self) -> bool {
-        let done = unsafe { std::ptr::read_volatile(std::ptr::addr_of!(self.hdr.dwFlags)) } & WHDR_DONE != 0;
-        if done {
-            unsafe {
-                waveOutUnprepareHeader(self.out, &mut *self.hdr, SIZE);
-                waveOutClose(self.out);
-            }
+    /// Say something else through a speaker that's finished but still open: no waiting for a new one.
+    pub fn again(&mut self, pcm: Vec<i16>) {
+        unsafe {
+            waveOutUnprepareHeader(self.out, &mut *self.hdr, SIZE);
+            *self.hdr = WAVEHDR { lpData: windows::core::PSTR(pcm.as_ptr() as *mut u8), dwBufferLength: (pcm.len() * 2) as u32, ..Default::default() };
+            self._pcm = pcm;
+            waveOutPrepareHeader(self.out, &mut *self.hdr, SIZE);
+            waveOutWrite(self.out, &mut *self.hdr, SIZE);
         }
-        done
+    }
+    pub fn done(&mut self) -> bool {
+        let flags = unsafe { std::ptr::read_volatile(std::ptr::addr_of!(self.hdr.dwFlags)) };
+        flags & WHDR_DONE != 0
+    }
+}
+impl Drop for Voice {
+    fn drop(&mut self) {
+        unsafe {
+            waveOutReset(self.out);
+            waveOutUnprepareHeader(self.out, &mut *self.hdr, SIZE);
+            waveOutClose(self.out);
+        }
     }
 }

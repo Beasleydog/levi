@@ -13,9 +13,9 @@ pub enum Tool {
 }
 use Tool::*;
 const TOOLS: [(Tool, &str, &str); 3] = [
-    (Scissors, "Scissors", "A bit shorter with every snip"),
-    (Razor, "Razor", "Right down to the skin. Careful"),
-    (Comb, "Comb", "Evens out a choppy bit"),
+    (Scissors, "Scissors", "Trims a bit"),
+    (Razor, "Razor", "Down to the skin"),
+    (Comb, "Comb", "Evens it out"),
 ];
 impl Tool {
     /// How far round the cursor it reaches, as a share of a metre-long dog.
@@ -243,7 +243,26 @@ impl House {
             m if m < 2.35 => "Fluffy".into(),
             _ => "A proper mop. He could do with a trim".into(),
         };
-        ui.label(soft(how));
+        let fresh = s.hair.mean() > 1.35 && bald <= 0.004;
+        let hint = soft(match s.tool {
+            None => "Pick up a tool. Drag him to turn him round.",
+            Some(_) if fresh => "Drag over his fur. No undo, but it grows back in about two weeks!",
+            Some(_) => "Drag over his fur. Right-click to put the tool back.",
+        }).size(13.0);
+        if ui.available_width() < 700.0 {
+            ui.label(soft(how));
+            ui.label(hint);
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(soft(how));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(hint));
+            });
+        }
+        for (k, t) in [(Key::Num1, Scissors), (Key::Num2, Razor), (Key::Num3, Comb)] {
+            if ui.input(|i| i.key_pressed(k)) {
+                s.tool = if s.tool == Some(t) { None } else { Some(t) };
+            }
+        }
         let area = ui.available_rect_before_wrap().shrink2(vec2(3.0, 4.0));
         let stage = Rect::from_min_max(area.min, pos2(area.right(), area.bottom()));
         ui.allocate_rect(area, Sense::hover());
@@ -424,7 +443,7 @@ impl House {
                 p.rect_filled(r, 10, if mine { Color32::from_rgb(226, 238, 240) } else { Color32::from_white_alpha(150) });
             }
             let z = (step / 110.0).clamp(0.7, 1.35);
-            let at = match t { Scissors => vec2(-23.0, -29.0), Razor => vec2(-24.0, -32.0), Comb => vec2(-22.0, -4.0) };
+            let at = match t { Scissors => vec2(-23.0, -29.0), Razor => vec2(-24.0, -32.0), Comb => vec2(-14.0, -22.0) };
             if !mine {
                 tool(&p, t, r.center() - vec2(0.0, 6.0) + at * z, 0.25, z);
             }

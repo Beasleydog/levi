@@ -115,9 +115,12 @@ impl Renderer {
             s.setMipFilter(MTLSamplerMipFilter::Linear);
             let sampler = dev.newSamplerStateWithDescriptor(&s).ok_or("no sampler")?;
             let (w, letters, glyphs) = super::pics::letters();
-            let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R8Unorm, w, FONT_H as usize, false);
+            let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R8Unorm, w, FONT_H as usize, true);
+            d.setMipmapLevelCount(3);
             let font = dev.newTextureWithDescriptor(&d).ok_or("no letters")?;
-            font.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region(w, FONT_H as usize), 0, NonNull::new(letters.as_ptr() as *mut c_void).unwrap(), w);
+            for (i, (mw, m)) in crate::render::halved(letters, w, FONT_H as usize, 1).iter().enumerate() {
+                font.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region(*mw, FONT_H as usize >> i), i, NonNull::new(m.as_ptr() as *mut c_void).unwrap(), *mw);
+            }
             Ok(Renderer { queue, lib: Library::new(), meshes: HashMap::new(), solid, quad, depth_on, depth_off, sampler, target: None, font, glyphs, textures: vec![], samples, dev })
         }
     }

@@ -28,7 +28,7 @@ pub fn run() {
             let len: Vec<_> = crate::hair::Hair::load(r.lib().points()).len.iter().map(|l| (*l).min(crate::hair::CUT)).collect();
             r.hair(&len);
         }
-        Ok(Box::new(Bye { wear: app::wearing(&s), r, body: posed(sad(0.0), 0.0), pic: None, t: 0.0, last: Instant::now(), stay: None, why: None, away: None }))
+        Ok(Box::new(Bye { wear: app::wearing(&s), r, body: posed(sad(0.0), 0.0), pic: None, t: 0.0, last: Instant::now(), stay: None, why: None, away: None, packing: None, sent: false }))
     }));
 }
 
@@ -43,6 +43,10 @@ struct Bye {
     stay: Option<f32>,
     why: Option<String>,
     away: Option<Instant>,
+    /// yes: how many pictures ago
+    packing: Option<u8>,
+    /// he was sent home but his things wouldn't go
+    sent: bool,
 }
 
 /// Head low, ears down, and a sob every couple of seconds.
@@ -162,7 +166,21 @@ impl Bye {
     }
 }
 
+impl Bye {
+    /// It didn't work, so he comes home.
+    fn back(&mut self) {
+        if std::mem::take(&mut self.sent) && !win::running() {
+            if let Ok(e) = std::env::current_exe() {
+                let _ = std::process::Command::new(e).spawn();
+            }
+        }
+    }
+}
+
 impl eframe::App for Bye {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut eframe::egui::RawInput) {
+        crate::house::pretend(ctx, raw);
+    }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         // and he's not out on the desktop, or he'd sit on the buttons
         if self.away.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
@@ -185,19 +203,37 @@ impl eframe::App for Bye {
                     return;
                 }
                 ui.label(bold(TITLE, 28.0));
-                let t = self.why.clone().unwrap_or_else(|| format!("This uninstalls Levi. His coins, toys and clothes go to the {BIN}."));
+                let t = self.why.clone().unwrap_or_else(|| format!("This uninstalls Levi. His coins, toys and clothes go to the {BIN}. Photos you took of him stay in Pictures."));
+                if let Some(n) = &mut self.packing {
+                    ui.label(soft("Packing his things..."));
+                    *n += 1;
+                    ctx.request_repaint();
+                    // drawn first, since this takes a moment
+                    if *n > 2 {
+                        self.packing = None;
+                        match gone(&mut self.sent) {
+                            Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                            Err(e) => {
+                                self.why = Some(e.into());
+                                self.back();
+                            }
+                        }
+                    }
+                    return;
+                }
                 ui.label(soft(t));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     let z = vec2((ui.available_width() - 12.0) / 2.0, 48.0);
                     if ui.add_sized(z, Button::new(bold("Yes", 17.0)).corner_radius(12)).clicked() {
-                        match gone() {
-                            Ok(()) => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
-                            Err(e) => self.why = Some(e.into()),
-                        }
+                        self.packing = Some(0);
                     }
-                    if ui.add_sized(z, Button::new(bold("No", 17.0).color(Color32::WHITE)).fill(TAG).stroke(Stroke::NONE).corner_radius(12)).clicked() {
+                    let no = ui.add_sized(z, Button::new(bold("No", 17.0).color(Color32::WHITE)).fill(TAG).stroke(Stroke::NONE).corner_radius(12));
+                    if ui.memory(|m| m.focused().is_none()) {
+                        no.request_focus();
+                    }
+                    if no.clicked() {
                         self.stay = Some(self.t);
                     }
                 });
@@ -207,24 +243,24 @@ impl eframe::App for Bye {
 }
 
 /// Everything he put on this computer. Pictures you took of him are yours, and stay in Pictures.
-fn gone() -> Result<(), &'static str> {
-    let app = update::home_of().ok_or("He can't find himself on this computer. Nothing was removed.")?;
+fn gone(sent: &mut bool) -> Result<(), &'static str> {
+    let app = update::home_of().ok_or("Levi's program file couldn't be found. Nothing was removed.")?;
     let checking = std::env::var_os("LEVI_DATA").is_some();
     if !checking {
         win::shut_house();
     }
     // he saves on his way out, so his things go after he has
-    win::send(&Cmd::Quit);
+    *sent = win::send(&Cmd::Quit);
     let t = Instant::now();
     while win::running() {
         if t.elapsed() > Duration::from_secs(6) {
-            return Err("He won't let go. Quit Levi, then try again. Nothing was removed.");
+            return Err("Levi didn't close. Quit him from his menu, then try again. Nothing was removed.");
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     let things = save::dir();
     if things.is_dir() && (checking || things.file_name().is_some_and(|n| n == "LeviScreen")) && !win::bin(&things) {
-        return Err("Something else has his things open. Close it, then try again.");
+        return Err("Levi's files are open in another program. Close it, then try again. Nothing was removed.");
     }
     if !checking {
         win::autostart(false);

@@ -46,7 +46,7 @@ impl Snd {
     /// The clip's name, how loud it sits in the mix, and how much its pitch wanders.
     fn clip(self) -> (&'static str, f32, f32) {
         match self {
-            Snd::Paw(v) => ("paw", 0.06 + 0.035 * v.min(4.0), 0.12),
+            Snd::Paw(v) => ("paw", 0.06 + 0.035 * v.min(4.0), 0.05),
             Snd::Bounce(h) => ("bounce", 0.55 * h, 0.08),
             Snd::Bark => ("bark", 0.75, 0.05),
             Snd::Whine => ("whine", 0.30, 0.06),
@@ -85,7 +85,7 @@ impl Snd {
 }
 
 pub struct Player {
-    tx: Option<Sender<(Snd, f32)>>,
+    tx: Option<Sender<(Snd, f32, Instant)>>,
     last: HashMap<std::mem::Discriminant<Snd>, Instant>,
 }
 
@@ -94,7 +94,7 @@ impl Player {
         Player { tx: None, last: HashMap::new() }
     }
     pub fn play(&mut self, s: Snd, volume: f32) {
-        if volume <= 0.01 {
+        if volume <= 0.01 || crate::photos::DEV && std::env::var_os("LEVI_QUIET").is_some() {
             return;
         }
         let gap = match s {
@@ -112,20 +112,24 @@ impl Player {
         }
         self.last.insert(k, now);
         let tx = self.tx.get_or_insert_with(|| {
-            let (tx, rx) = channel::<(Snd, f32)>();
+            let (tx, rx) = channel::<(Snd, f32, Instant)>();
             let _ = std::thread::Builder::new().name("sound".into()).stack_size(256 * 1024).spawn(move || run(rx));
             tx
         });
-        let _ = tx.send((s, volume));
+        let _ = tx.send((s, volume, now));
     }
 }
 
-fn run(rx: std::sync::mpsc::Receiver<(Snd, f32)>) {
+/// Everything's played at this many samples a second.
+pub const RATE: u32 = 24000;
+
+fn run(rx: std::sync::mpsc::Receiver<(Snd, f32, Instant)>) {
     let mut voices: Vec<Voice> = vec![];
     let mut n = 0u32;
     let real = real_bark();
     loop {
-        let next = if voices.is_empty() { rx.recv().ok() } else { match rx.recv_timeout(Duration::from_millis(60)) {
+        // speakers stay open for a moment, so the next sound starts the instant it's asked for
+        let next = if voices.is_empty() { rx.recv().ok() } else { match rx.recv_timeout(Duration::from_millis(5000)) {
             Ok(v) => Some(v),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 voices.retain_mut(|v| !v.done());
@@ -133,23 +137,49 @@ fn run(rx: std::sync::mpsc::Receiver<(Snd, f32)>) {
             }
             Err(_) => None,
         } };
-        let Some((s, vol)) = next else { return };
-        voices.retain_mut(|v| !v.done());
-        if voices.len() >= 6 {
+        let Some((s, vol, asked)) = next else { return };
+        // a footstep that's late is worse than none
+        if asked.elapsed() > Duration::from_millis(if matches!(s, Snd::Paw(_)) { 45 } else { 400 }) {
+            continue;
+        }
+        let free = voices.iter_mut().position(|v| v.done());
+        if free.is_none() && voices.len() >= 6 {
             continue;
         }
         n = n.wrapping_add(1);
         let (_, mix, wander) = s.clip();
         let clip = match (&real, s) {
             (Some(r), Snd::Bark) => Some(r.clone()),
-            _ => s.take(n).and_then(parse_wav),
+            // the same paw every time
+            _ => s.take(if matches!(s, Snd::Paw(_)) { 0 } else { n }).and_then(parse_wav),
         };
-        let Some((rate, wave)) = clip else { continue };
+        let Some((rate, mut wave)) = clip else { continue };
+        if matches!(s, Snd::Paw(_)) {
+            // just the tap
+            let (all, tail) = (rate as usize * 55 / 1000, rate as usize * 25 / 1000);
+            wave.truncate(all);
+            let len = wave.len();
+            for (k, x) in wave.iter_mut().rev().take(tail).enumerate() {
+                *x *= k as f32 / tail.min(len) as f32;
+            }
+        }
         // a golden-ratio walk: never the same pitch twice running
-        let rate = (rate as f32 * (1.0 + wander * ((n as f32 * 0.618).fract() * 2.0 - 1.0))) as u32;
+        let speed = rate as f32 / RATE as f32 * (1.0 + wander * ((n as f32 * 0.618).fract() * 2.0 - 1.0));
         let vol = vol * if real.is_some() && s == Snd::Bark { 0.8 } else { mix };
-        let pcm: Vec<i16> = wave.iter().map(|x| ((x * vol).clamp(-1.0, 1.0) * 32000.0) as i16).collect();
-        voices.extend(Voice::play(rate, pcm));
+        let pcm: Vec<i16> = (0..(wave.len() as f32 / speed) as usize).map(|i| {
+            let at = i as f32 * speed;
+            let (a, b) = (wave.get(at as usize).copied().unwrap_or(0.0), wave.get(at as usize + 1).copied().unwrap_or(0.0));
+            (((a + (b - a) * at.fract()) * vol).clamp(-1.0, 1.0) * 32000.0) as i16
+        }).collect();
+        // opening a speaker can take half a second, far too late for a footstep: open it now, and the next one's on time
+        if free.is_none() && matches!(s, Snd::Paw(_)) {
+            voices.extend(Voice::play(RATE, vec![0; 240]));
+            continue;
+        }
+        match free {
+            Some(i) => voices[i].again(pcm),
+            None => voices.extend(Voice::play(RATE, pcm)),
+        }
     }
 }
 
@@ -209,5 +239,25 @@ mod tests {
         let mut b = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\xc0\x5d\0\0\x80\xbb\0\0\x02\0\x10\0data\xff\xff\xff\x7f".to_vec();
         b.extend([0u8; 40]);
         assert_eq!(parse_wav(&b).map(|w| w.1.len()), Some(20));
+    }
+}
+#[cfg(all(test, windows))]
+mod speed {
+    use super::*;
+    /// How long a footstep waits for its speaker: the first one, and the ones after it.
+    #[test]
+    #[ignore]
+    fn steps_start_at_once() {
+        let quiet = || vec![0i16; 1200];
+        let t = Instant::now();
+        let mut v = Voice::play(RATE, quiet()).unwrap();
+        let first = t.elapsed();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(v.done());
+        let t = Instant::now();
+        v.again(quiet());
+        println!("a new speaker {first:?}, one that's open {:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(v.done());
     }
 }

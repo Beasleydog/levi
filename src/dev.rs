@@ -93,6 +93,19 @@ pub fn shot(path: &str, what: &str) {
         b
     };
     match what {
+        // each trick and a few moods, whole and facing you, for menus: see art/ux.py
+        "tricks" => {
+            use rig::*;
+            r.hair(&vec![120; r.lib().points()]);
+            let happy = Pose { jaw: 0.5, tongue: 0.6, head_p: -0.14, ..SIT };
+            let mut all = vec![("sit", happy, 0.2), ("glad", Pose { lid: 0.85, head_r: 0.2, ..happy }, 0.2), ("belly", BACK, 0.5), ("lie", Pose { head_p: -0.1, ..LIE }, 0.5)];
+            all.extend(crate::catalog::TRICKS.iter().map(|t| (t.id, trick(t.id).0, trick(t.id).1)));
+            for (n, p, yaw) in all.into_iter().chain([            ]) {
+                let b = settle(Pose { wag: 0.0, ..p }, yaw);
+                std::fs::write(format!("{path}/{n}.png"), crate::photos::png(900, 900, &render(&mut r, &b, 600.0, 900, 900, &collar))).unwrap();
+            }
+            return;
+        }
         // every picture of him on the download page, twice the size: see art/site.py
         "site" => {
             use rig::*;

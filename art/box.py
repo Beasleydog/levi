@@ -37,15 +37,15 @@ try:
         pull(849,226); hand(1100+k*60,300,1,.12); time.sleep(.10+k*.02); drop(1200+k*50,260); a=outs(); click(849,226); b=outs(); ok('flicked out, then called home','frisbee' in a and 'frisbee' not in b,(a,b))
     click(849,226); ok('click it: pops out','frisbee' in outs(),outs()); shot('click')
     n=st()['owned']['cheese']; pull(445,622); hand(700,630,1,.2); time.sleep(.4); drop(700,630); ok('a treat put back is still there',st()['owned']['cheese']==n,(n,st()['owned']['cheese']))
-    pull(445,622); hand(1250,650,1,.4); time.sleep(.8); drop(1250,650); time.sleep(.5); ok('a treat taken out is gone from the shelf',st()['owned'].get('cheese',0)==n-1); time.sleep(6); shot('treat')
+    pull(445,622); hand(1250,650,1,.4); time.sleep(.8); drop(1250,650); time.sleep(.5); ok('a treat taken out is gone from the shelf',st()['owned'].get('cheese',0)==n-1); shot('out2'); time.sleep(6); shot('treat')
     click(920,35); time.sleep(.6); ok('tidy up',not outs(),outs())
     import psutil
     for w,x in ((p,'Levi'),(q,'his House')):
         z=psutil.Process(w.pid); a=sum(z.cpu_times()[:2]); t=time.time(); time.sleep(3); print('cost',x,f'{100*(sum(z.cpu_times()[:2])-a)/(time.time()-t)/psutil.cpu_count():.2f}% of the computer, {z.memory_info().rss>>20} MB')
     # the closet: put the bandana on with a click; settings: pull him bigger
-    click(80,253); click(364,79); click(779,176); ok('click puts a bandana on','bandana' in st()['wearing'],list(st()['wearing'])); click(779,176); ok('click takes it off','bandana' not in st()['wearing'])
-    click(844,35); w=st()['wearing']; ok('all off',list(w)==['collar'],list(w)); click(913,35); click(913,35); w=st()['wearing']; ok('surprise me only uses what he owns',all(k in own for k in w),list(w)); shot('closet')
-    was=st()['settings']['size']; click(80,503 if st().get('kills') else 453); time.sleep(.4); z=was*.7; x=192+764*.62+z*.36; y=18+236+6-z/2-z*.44
+    click(80,253); click(353,78); click(779,176); ok('click puts a bandana on','bandana' in st()['wearing'],list(st()['wearing'])); click(779,176); ok('click takes it off','bandana' not in st()['wearing'])
+    click(807,35); w=st()['wearing']; ok('all off',list(w)==['collar'],list(w)); click(903,35); click(903,35); w=st()['wearing']; ok('surprise me only uses what he owns',all(k in own for k in w),list(w)); shot('closet')
+    was=st()['settings']['size']; click(80,662); time.sleep(.4); z=was*.7; x=192+764*.62+z*.36; y=18+236+6-z/2-z*.44
     post(0x200,x,y); time.sleep(.2); post(0x201,x,y,1)
     for k in range(1,9): post(0x200,x+k*6,y-k*4,1)
     shot('size'); post(0x202,x+48,y-32); time.sleep(.7); ok('pull him bigger',st()['settings']['size']>was+20,(was,st()['settings']['size']))

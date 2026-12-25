@@ -372,7 +372,10 @@ fn font_atlas(dev: &ID3D11Device) -> Result<(ID3D11ShaderResourceView, Glyphs)> 
         }
         let _ = GdiFlush();
         let (mut t, mut srv) = (None, None);
-        dev.CreateTexture2D(&D3D11_TEXTURE2D_DESC { Width: x as u32, Height: FONT_H as u32, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() }, Some(&D3D11_SUBRESOURCE_DATA { pSysMem: bits, SysMemPitch: x as u32 * 4, SysMemSlicePitch: 0 }), Some(&mut t))?;
+        let first = std::slice::from_raw_parts(bits as *const u8, (x * FONT_H * 4) as usize).to_vec();
+        let mips = crate::render::halved(first, x as usize, FONT_H as usize, 4);
+        let data: Vec<D3D11_SUBRESOURCE_DATA> = mips.iter().map(|m| D3D11_SUBRESOURCE_DATA { pSysMem: m.1.as_ptr() as *const _, SysMemPitch: m.0 as u32 * 4, SysMemSlicePitch: 0 }).collect();
+        dev.CreateTexture2D(&D3D11_TEXTURE2D_DESC { Width: x as u32, Height: FONT_H as u32, MipLevels: data.len() as u32, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() }, Some(data.as_ptr()), Some(&mut t))?;
         dev.CreateShaderResourceView(&t.unwrap(), None, Some(&mut srv))?;
         SelectObject(dc, oldb);
         SelectObject(dc, old);

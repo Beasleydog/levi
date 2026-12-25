@@ -167,6 +167,8 @@ pub enum Q {
     Card = 13,
     Drop = 14,
     Splat = 15,
+    /// rounded corners of any size: `tex` is how round, in thousandths of half its height
+    Panel = 16,
 }
 
 #[derive(Clone, Copy)]
@@ -269,7 +271,7 @@ pub fn quad_verts(rect: RECT, quads: &[Quad]) -> Vec<QuadV> {
                 p: [q.c.x + x * c - y * s - rect.left as f32, q.c.y + x * s + y * c - rect.top as f32],
                 uv: [if sx < 0.0 { q.uv[0] } else { q.uv[2] }, if sy < 0.0 { q.uv[1] } else { q.uv[3] }],
                 c: q.col,
-                k: [q.kind as u8 as f32, q.h.x / q.h.y.max(1e-3)],
+                k: [q.kind as u8 as f32 + if q.kind == Q::Panel { q.tex as f32 / 1000.0 } else { 0.0 }, q.h.x / q.h.y.max(1e-3)],
             }
         };
         let (a, b, d, e) = (at(-1.0, -1.0), at(1.0, -1.0), at(-1.0, 1.0), at(1.0, 1.0));
@@ -287,6 +289,26 @@ pub fn quad_runs(quads: &[Quad]) -> Vec<(usize, usize, usize)> {
         let j = (i..n).find(|&j| tex_of(&quads[j]) != t).unwrap_or(n);
         v.push((t, i, j));
         i = j;
+    }
+    v
+}
+
+/// A picture, and it at half and a quarter of the size: (width, bytes).
+pub fn halved(first: Vec<u8>, w: usize, h: usize, n: usize) -> Vec<(usize, Vec<u8>)> {
+    let mut v = vec![(w, first)];
+    for i in 1..3 {
+        let (pw, p) = &v[i - 1];
+        let (w, h) = ((pw / 2).max(1), h >> i);
+        let mut o = vec![0u8; w * h * n];
+        for y in 0..h {
+            for x in 0..w {
+                for k in 0..n {
+                    let at = |x: usize, y: usize| p[(y * pw + x) * n + k] as u32;
+                    o[(y * w + x) * n + k] = ((at(x * 2, y * 2) + at(x * 2 + 1, y * 2) + at(x * 2, y * 2 + 1) + at(x * 2 + 1, y * 2 + 1) + 2) / 4) as u8;
+                }
+            }
+        }
+        v.push((w, o));
     }
     v
 }

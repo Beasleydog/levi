@@ -13,11 +13,10 @@ def window(p):
         return True
     u.EnumWindows(cb,0); return W.HWND(got[0])
 def ask():
-    p=subprocess.Popen([L,'--uninstall'],env=env); time.sleep(3); h=window(p); u.SetWindowPos(h,W.HWND(-1),700,120,0,0,1); u.SetForegroundWindow(h); time.sleep(.4); o=W.POINT(0,0); u.ClientToScreen(h,C.byref(o)); r=W.RECT(); u.GetClientRect(h,C.byref(r)); return p,h,o,r
+    p=subprocess.Popen([L,'--uninstall'],env=env); time.sleep(3); h=window(p); u.SetWindowPos(h,W.HWND(-1),700,120,0,0,0x11); time.sleep(.4); o=W.POINT(0,0); u.ClientToScreen(h,C.byref(o)); r=W.RECT(); u.GetClientRect(h,C.byref(r)); return p,h,o,r
 def shot(n,o,r): subprocess.run(['ffmpeg','-loglevel','error','-y','-f','gdigrab','-offset_x',str(o.x),'-offset_y',str(o.y),'-video_size',f'{r.right}x{r.bottom}','-i','desktop','-frames:v','1',f'art/out/bye_{n}.png'])
 def click(h,o,r,x,y):
-    k=r.right/440; x,y=int(x*k),int(y*k); u.SetCursorPos(o.x+x,o.y+y)
-    time.sleep(.25); u.mouse_event(2,0,0,0,0); time.sleep(.09); u.mouse_event(4,0,0,0,0)  # a real click: the window's in front
+    open(D+'/hand.tmp','w').write('\n'.join(f'{x} {y} {b}' for b in (0,0,1,1,0,0))); os.replace(D+'/hand.tmp',D+'/hand.txt')  # never the real mouse
 levi=subprocess.Popen([L],env=env); time.sleep(2.5); subprocess.run([L,'--send','{"Dev":"menu"}'],env=env); time.sleep(.6)
 t=subprocess.run(['powershell','-NoProfile','-Command',"(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK).TargetPath"],env=dict(env,LNK=D+'/Levi.lnk'),capture_output=True,text=True).stdout.strip(); ok('the Start menu entry points at him',os.path.normcase(os.path.normpath(t or 'x'))==os.path.normcase(os.path.normpath(L)),t)
 p,h,o,r=ask(); print(r.right,r.bottom)

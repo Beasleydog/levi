@@ -113,11 +113,11 @@ impl Goal {
             Stat::Catch => format!("Get {n} mid-air catches"),
             Stat::Pet => format!("Give him {n} good pets"),
             Stat::Eat => format!("Feed him {n} things"),
-            Stat::Trick => format!("Do {n} tricks"),
+            Stat::Trick => format!("Ask him for {n} tricks"),
             Stat::Photo if n == 1 => "Look at a photo he brings you".into(),
             Stat::Photo => format!("Look at {n} photos he brings"),
             Stat::Dig => format!("Let him dig up {n} things"),
-            Stat::Tug => format!("Win or lose {n} games of tug"),
+            Stat::Tug => format!("Play {n} games of tug"),
             Stat::Bath => "Give him a bath".into(),
             Stat::Course => format!("Run the agility course {n} times"),
             Stat::Nap => "Let him have a proper nap".into(),
@@ -145,6 +145,8 @@ pub struct Save {
     pub stats: BTreeMap<Stat, u32>,
     pub paid_milestones: BTreeSet<String>,
     pub fond: BTreeMap<String, f32>,
+    /// things he's told you, and how often
+    pub hints: BTreeMap<String, u32>,
     pub day: String,
     pub goals: Vec<Goal>,
     /// what today's repeat rewards have paid, so grinding one thing tails off
@@ -167,7 +169,7 @@ impl Default for Save {
             owned.insert(id.to_string(), n);
         }
         Save {
-            settings: Settings::default(), coins: 25, owned, out: vec![], wearing: [("collar".to_string(), 0)].into(), needs: Needs::default(), bond: 0.05, tricks: BTreeMap::new(), finds: BTreeSet::new(), kills: vec![], stats: BTreeMap::new(), paid_milestones: BTreeSet::new(), fond: [("old_soccer_ball".to_string(), 1.0)].into(), day: String::new(), goals: vec![], today: BTreeMap::new(), played: 0, last_seen: 0, pos: None, parked: false, peek: false, best_course: None, doing: String::new(),
+            settings: Settings::default(), coins: 25, owned, out: vec![], wearing: [("collar".to_string(), 0)].into(), needs: Needs::default(), bond: 0.05, tricks: BTreeMap::new(), finds: BTreeSet::new(), kills: vec![], stats: BTreeMap::new(), paid_milestones: BTreeSet::new(), hints: BTreeMap::new(), fond: [("old_soccer_ball".to_string(), 1.0)].into(), day: String::new(), goals: vec![], today: BTreeMap::new(), played: 0, last_seen: 0, pos: None, parked: false, peek: false, best_course: None, doing: String::new(),
         }
     }
 }
@@ -201,6 +203,8 @@ pub enum Cmd {
     /// sent from the site to everybody: see link.rs
     Surprise(String, String),
     PhotoMode,
+    /// back from hiding
+    Show,
     /// where his toy box is on screen (left, top, right, bottom) and whose window that is
     Box([i32; 4], u32),
     Quit,

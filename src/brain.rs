@@ -53,7 +53,9 @@ pub enum Do {
     CourseEnd(f32),
     Launch(u32),
     Stay,
-    Learn(&'static str),
+    /// asked for this, did that instead ("" if he got it)
+    Learn(&'static str, &'static str),
+    Say(&'static str),
     Knock(u32),
     Wait(f32),
     Steal(Vec2, f32),
@@ -170,6 +172,18 @@ pub struct Game {
     pub snap: bool,
     /// where he's taking your cursor, if he's allowed
     pub steal: Option<Vec2>,
+    /// what he's saying, and for how long he's been saying it
+    pub words: Option<(String, f32)>,
+    /// how long the mouse has been resting on him
+    over: f32,
+    /// his card is open
+    asked: bool,
+    /// got the last trick wrong
+    missed: bool,
+}
+/// How long he takes to say something.
+pub fn saying(s: &str) -> f32 {
+    2.4 + s.len() as f32 * 0.04
 }
 
 fn yaw_to(from: Vec2, to: Vec2) -> f32 {
@@ -189,6 +203,9 @@ impl Levi {
     }
 }
 
+/// Seconds of rubbing that earn a belly rub.
+const FULL_RUB: f32 = 3.5;
+
 impl Game {
     pub fn new(s: Save, seed: u64, screens: Vec<(crate::win::RECT, crate::win::RECT)>, ppu: f32) -> Game {
         let mut w = World::new(seed);
@@ -199,7 +216,7 @@ impl Game {
             w.to_floor(Vec2::new(r.0, r.1))
         });
         let at = w.clamp(at, 0.4, TALL);
-        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, wild_in: 0.0, trophy: None, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None };
+        let mut g = Game { w, l: Levi::new(at), s, snd: vec![], trim: false, clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, wild_in: 0.0, trophy: None, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None, words: None, over: 0.0, asked: false, missed: false };
         g.l.parked = g.s.parked;
         if g.s.peek {
             (g.l.parked, g.l.peek, g.l.dip) = (true, true, 1.0);
@@ -210,7 +227,7 @@ impl Game {
         g.present_in = 60.0 * 14.0;
         // the first one comes along before long
         let mut r = crate::world::Rng(seed.rotate_left(17) | 1);
-        g.wild_in = 60.0 * if g.s.kills.is_empty() { r.range(5.0, 9.0) } else { r.range(14.0, 40.0) };
+        g.wild_in = 60.0 * if g.s.kills.is_empty() { r.range(9.0, 14.0) } else { r.range(14.0, 40.0) };
         for o in g.s.out.clone() {
             if let Some(k) = catalog::get(&o.id) {
                 let p = g.w.clamp(Vec2::new(o.x, o.z), World::radius(k), 0.1);
@@ -244,7 +261,7 @@ impl Game {
             return "Peeking over the edge".into();
         }
         if l.parked {
-            return "Sitting, like you asked".into();
+            return "Staying put, like you asked".into();
         }
         match l.todo.front() {
             Some(Do::Hunt(_) | Do::Bite(_)) => "Hunting",
@@ -328,13 +345,108 @@ impl Game {
         self.l.perch = None;
     }
 
-    /// One click: sit and stay, or up you get.
+    /// One click on him: a pat on the head.
+    pub fn pat(&mut self) {
+        if self.l.hiding.is_some_and(|h| !h.found) {
+            return self.click();
+        }
+        let at = self.l.head();
+        self.w.hearts(at, 1);
+        self.s.needs.love = (self.s.needs.love + 0.01).min(1.0);
+        if !self.hint("rub", "Now rub me back and forth!", 2) {
+            self.hint("card", "Right-click me for treats and tricks!", 2);
+        }
+        if !self.l.asleep && !self.l.parked && !self.busy() && self.l.mouth.is_none() {
+            let me = self.l.body.pos;
+            self.plan([Do::Face(me + Vec2::Y), Do::Be(Pose { wag: 1.0, wag_hz: 3.4, lid: 0.5, ear: -0.08, head_p: -0.15, ..rig::SIT }, 1.4)]);
+        }
+    }
+    /// He says it once in a while, until you've got the idea.
+    pub fn hint(&mut self, id: &str, s: &str, most: u32) -> bool {
+        let n = self.s.hints.entry(id.into()).or_insert(0);
+        if *n >= most || self.words.is_some() {
+            return false;
+        }
+        *n += 1;
+        self.dirty = true;
+        self.tell(s);
+        true
+    }
+    /// The card's open: he waits to hear what you want.
+    pub fn attend(&mut self, on: bool) {
+        self.asked = on;
+        let wait = Do::Be(Pose { wag: 0.6, tongue: 0.3, jaw: 0.2, head_p: -0.12, ..rig::SIT }, 90.0);
+        if on {
+            if !self.l.asleep && !self.l.parked && !self.busy() && self.l.hiding.is_none() && !self.l.hidden && self.l.mouth.is_none() {
+                let me = self.l.body.pos;
+                self.plan([Do::Face(me + Vec2::Y), wait]);
+            }
+        } else if self.l.todo.back() == Some(&wait) {
+            self.clear();
+        }
+    }
+    /// A treat from you, eaten where he sits if that's where he's been told to stay.
+    pub fn feed(&mut self, id: &str) {
+        if self.s.needs.food >= 0.97 {
+            return self.tell("I'm full! Maybe later.");
+        }
+        let Some(t) = self.take_out(id, false) else { return };
+        if self.l.parked && !self.l.peek || !self.busy() {
+            let me = self.l.body.pos;
+            // on the side with more room
+            let mid = self.w.screen_at(self.w.to_screen(Vec3::new(me.x, 0.0, me.y))).1;
+            let side = if me.x * self.w.ppu < (mid.left + mid.right) as f32 / 2.0 { 1.0 } else { -1.0 };
+            let to = self.w.clamp(me + Vec2::new(side * 0.5, 0.05), 0.1, 0.1);
+            self.w.shove(t, Vec3::new(to.x, 0.12, to.y));
+            self.letgo();
+            self.plan([Do::Eat(t, 0.0)]);
+        }
+    }
+    /// Get this toy out and start a game with it.
+    pub fn play(&mut self, id: &str) {
+        let Some(k) = catalog::get(id) else { return };
+        let Some(t) = self.take_out(id, false) else { return };
+        match k.does {
+            Does::Rope => {
+                self.hint("rope", "Drag one end and pull!", 1);
+                return;
+            }
+            Does::Laser | Does::Wand | Does::Bubbles => {
+                self.hint("wave", "Pick it up and wave it about!", 1);
+                return;
+            }
+            _ if matches!(k.shape, catalog::Shape::Fixed(_)) => return,
+            Does::WindUp | Does::Drive => {
+                if self.w.get(t).is_some_and(|t| t.on <= 0.0) {
+                    self.poke(t);
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.up();
+        self.letgo();
+        let me = self.l.body.pos;
+        let mid = self.w.screen_at(self.w.to_screen(Vec3::new(me.x, 0.0, me.y))).1;
+        let side = if me.x * self.w.ppu < (mid.left + mid.right) as f32 / 2.0 { 1.0 } else { -1.0 };
+        let v = Vec3::new(side * self.w.rng.range(3.0, 4.2), 3.6, self.w.rng.range(-1.2, 0.2));
+        self.w.kick(t, v, Vec3::splat(5.0));
+        self.snd.push(Snd::Bark);
+        self.plan([Do::Fetch(t, 0.0)]);
+    }
+    /// How full the heart is while you rub him.
+    pub fn rubbed(&self) -> Option<f32> {
+        (self.l.pet > 0.0 && self.l.pet_time > 0.0 && !self.l.held).then(|| (self.l.pet_time / FULL_RUB).min(1.0))
+    }
+
+    /// Sit and stay, or up you get.
     pub fn click(&mut self) {
         if let Some(h) = &mut self.l.hiding {
             if !h.found {
                 h.found = true;
                 let at = self.l.head();
-                self.w.say(at, "Found him!", [1.0, 0.85, 0.3, 1.0]);
+                let _ = at;
+                self.tell("You found me!");
                 self.reward(Stat::Seek, 4);
                 self.snd.push(Snd::Bark);
                 self.plan([Do::Leap(self.l.body.pos, 0.35, 0.5), Do::Spin(0.6), Do::Be(rig::BOW, 1.2)]);
@@ -358,6 +470,7 @@ impl Game {
             return self.click();
         }
         self.letgo();
+        self.l.last_idea = "corner";
         let p = self.l.body.pos;
         let px = self.w.to_screen(Vec3::new(p.x, 0.0, p.y));
         let r = self.w.screen_at(px).1;
@@ -450,6 +563,7 @@ impl Game {
     }
 
     pub fn pick_up(&mut self) {
+        (self.l.pet, self.l.pet_time, self.l.rub) = (0.0, 0.0, 0.0);
         if self.l.peek {
             // slide him along; pull him up to have him out
             self.l.held = true;
@@ -522,8 +636,7 @@ impl Game {
     }
 
     pub fn tell(&mut self, s: &str) {
-        let at = self.l.head() + Vec3::Y * 0.08;
-        self.w.say(at, s, [1.0, 1.0, 1.0, 1.0]);
+        self.words = Some((s.into(), 0.0));
     }
 
     pub fn reward(&mut self, stat: Stat, base: u32) {
@@ -550,7 +663,7 @@ impl Game {
                     let k = catalog::get(&id).unwrap();
                     match k.cat {
                         Cat::Wear => {
-                            let c = if id == "collar" { 0 } else { 1 + (self.w.rng.below(8)) };
+                            let c = catalog::dye(&id).unwrap_or(1);
                             self.wear(&id, c);
                         }
                         Cat::Toy | Cat::Home if self.w.find(&id).is_none() => {
@@ -619,7 +732,7 @@ impl Game {
             Cmd::Stray(id) => self.stray(&id),
             Cmd::Surprise(d, what) => self.surprise(&d, &what),
             Cmd::PhotoMode => self.snap = true,
-            Cmd::Quit | Cmd::Away | Cmd::Box(..) => {}
+            Cmd::Quit | Cmd::Show | Cmd::Away | Cmd::Box(..) => {}
             // checks only, never on a real save
             Cmd::Dev(d) if std::env::var_os("LEVI_DATA").is_some() => self.dev(&d),
             Cmd::Dev(_) => {}
@@ -785,9 +898,21 @@ impl Game {
                     let p = t.pos;
                     self.w.burst(p, 10, Q::Sparkle, [1.0, 0.95, 0.6, 1.0], 0.03, 0.9);
                     self.w.say(p + Vec3::Y * 0.2, "Good as new", [1.0, 0.95, 0.7, 1.0]);
+                } else if t.kind.cat == Cat::Toy {
+                    self.w.kick(id, Vec3::Y * 1.3, Vec3::splat(1.5));
+                    if let Some(t) = self.w.get_mut(id) {
+                        t.thrown = 0.0;
+                    }
+                    self.hint("throw", "Drag it and let go to throw it!", 1);
                 }
             }
         }
+    }
+
+    /// Somewhere to settle that isn't on top of what you're doing: usually along the bottom.
+    fn aside(&mut self, me: Vec2) -> Vec2 {
+        let low = self.w.bottom(me);
+        if low - me.y < 0.9 || self.w.rng.chance(0.2) { me } else { self.w.clamp(Vec2::new(me.x, low - 0.15), 0.4, TALL) }
     }
 
     fn launch(&mut self, id: u32) {
@@ -821,16 +946,24 @@ impl Game {
         if self.l.asleep {
             self.l.asleep = false;
         }
+        let stay = (self.l.parked || self.l.todo.contains(&Do::Stay)) && !self.l.peek && self.l.perch.is_none();
         self.up();
         self.letgo();
         let know = self.s.tricks.get(id).copied().unwrap_or(0.0);
-        let face = self.w.to_floor(self.w.cursor);
-        // early on he often gives you something else entirely
-        let got = self.w.rng.chance(0.35 + know * 0.65);
+        // he does it for you, not for the mouse; some are better from the side
+        let me = self.l.body.pos;
+        let face = me + Vec2::new(match tr.id { "bow" | "roll" | "dead" => 0.9, "beg" | "paw" => 0.4, _ => 0.0 }, 1.0);
+        // early on he often gives you something else entirely, but never twice running
+        let got = self.missed || self.w.rng.chance(0.5 + know * 0.5);
+        self.missed = !got;
         let mut d = vec![Do::Face(face)];
+        let mut did = "";
         if !got {
-            let wrong: [Do; 4] = [Do::Be(Pose { head_r: 0.45, ear: 0.2, ..rig::SIT }, 1.6), Do::Bark(1), Do::Be(rig::BOW, 1.1), Do::Scratch(1.4)];
-            d.push(wrong[self.w.rng.below(4)].clone());
+            let mut wrong = vec![("", Do::Be(Pose { head_r: 0.45, ear: 0.2, ..rig::SIT }, 1.6), "Hmm? What was that?"), ("speak", Do::Bark(1), "That was a bark. Not quite!"), ("bow", Do::Be(rig::BOW, 1.1), "That was a bow. Not quite!"), ("", Do::Scratch(1.4), "Just a scratch. Not quite!")];
+            wrong.retain(|w| w.0 != tr.id);
+            let w = wrong.swap_remove(self.w.rng.below(wrong.len()));
+            d.push(w.1);
+            did = w.2;
         } else {
             match tr.id {
                 "paw" => d.extend([Do::Be(rig::SIT, 0.5), Do::Be(rig::PAW, 1.5), Do::Be(rig::SIT, 0.5)]),
@@ -842,13 +975,17 @@ impl Game {
                 _ => d.extend([Do::Be(rig::STAND, 0.25), Do::Be(rig::DEAD, 2.8)]),
             }
         }
-        d.push(Do::Learn(if got { tr.id } else { "" }));
+        d.push(Do::Learn(tr.id, did));
+        d.push(Do::Be(if got { Pose { wag: 1.0, wag_hz: 3.4, tongue: 0.4, jaw: 0.25, ..rig::SIT } } else { rig::SIT }, 2.2));
+        if stay {
+            d.push(Do::Stay);
+        }
         self.plan(d);
     }
 
     fn bath(&mut self) {
         if self.s.has("kiddie_pool") == 0 {
-            return self.tell("He needs a pool first");
+            return self.tell("Get the Kiddie Pool in the Shop first!");
         }
         self.up();
         self.letgo();
@@ -860,7 +997,7 @@ impl Game {
 
     fn course(&mut self) {
         if self.s.has("agility_jump") == 0 {
-            return self.tell("He needs a jump first");
+            return self.tell("Get the Agility Jump in the Shop first!");
         }
         self.up();
         self.letgo();
@@ -908,7 +1045,7 @@ impl Game {
     }
     /// Is he in the middle of something you started?
     pub fn busy(&self) -> bool {
-        self.l.held || self.l.course.is_some() || self.l.todo.iter().any(|d| matches!(d, Do::Haul(..) | Do::Leave(..) | Do::Bring(..) | Do::Bath(..) | Do::Learn(_) | Do::Hide(_) | Do::Eat(..) | Do::Stay | Do::Tug(..) | Do::Hunt(_) | Do::Bite(_) | Do::Trophy(_)) || self.l.prey.is_some())
+        self.l.held || self.l.course.is_some() || self.l.todo.iter().any(|d| matches!(d, Do::Haul(..) | Do::Leave(..) | Do::Bring(..) | Do::Bath(..) | Do::Learn(..) | Do::Hide(_) | Do::Eat(..) | Do::Stay | Do::Tug(..) | Do::Hunt(_) | Do::Bite(_) | Do::Trophy(_)) || self.l.prey.is_some())
     }
 
     // ---- every frame ----------------------------------------------------------------------------------
@@ -916,6 +1053,12 @@ impl Game {
     pub fn update(&mut self, dt: f32) {
         self.needs(dt);
         self.petting(dt);
+        if let Some(w) = &mut self.words {
+            w.1 += dt;
+            if w.1 > saying(&w.0) {
+                self.words = None;
+            }
+        }
         self.l.t += dt;
         let was = self.l.body.pos;
         let old_v = self.l.body.vel;
@@ -1245,6 +1388,10 @@ impl Game {
     fn petting(&mut self, dt: f32) {
         let v = self.w.cursor_v / self.w.ppu;
         self.l.pet = (self.l.pet - dt).max(0.0);
+        // no giving himself away at hide and seek
+        if self.l.hiding.is_some_and(|h| !h.found) {
+            return;
+        }
         if self.l.held || self.l.ignore > 0.0 {
             self.l.ignore -= dt;
             self.l.rub = 0.0;
@@ -1258,7 +1405,7 @@ impl Game {
                 self.l.rub += 0.55;
             }
             self.l.rub += v.length().min(8.0) * dt * 0.35;
-            if self.l.rub > 1.8 {
+            if self.l.rub > 1.3 {
                 if self.l.pet <= 0.0 && self.l.pet_time == 0.0 {
                     self.l.asleep = false;
                 }
@@ -1267,9 +1414,20 @@ impl Game {
         } else {
             self.l.rub = (self.l.rub - dt * 1.4).max(0.0);
         }
+        // resting there, wondering what to do with him
+        let there = self.on_him(self.w.cursor) && self.l.pet <= 0.0 && !self.l.asleep && !self.asked;
+        self.over = if there { self.over + dt } else { 0.0 };
+        if self.over > 0.6 && self.over - dt <= 0.6 && self.s.stats.get(&Stat::Pet).copied().unwrap_or(0) < 2 {
+            self.hint("hover", "Rub my head!", 3);
+        }
     }
 
     fn enjoy(&mut self, dt: f32) {
+        if self.l.pet_time == 0.0 {
+            let at = self.l.head();
+            self.w.hearts(at, 1);
+            self.words = None;
+        }
         let l = &mut self.l;
         l.body.vel = Vec2::ZERO;
         l.pet_time += dt;
@@ -1277,7 +1435,7 @@ impl Game {
         let c = self.w.to_floor(self.w.cursor);
         let lean = (c.x - l.body.pos.x).signum() * 0.18;
         // keep it up and he rolls over for a belly rub
-        let pose = if l.pet_time > 4.5 && l.perch.is_none() && !l.peek {
+        let pose = if l.pet_time > FULL_RUB && l.perch.is_none() && !l.peek {
             rig::BACK
         } else if l.parked || l.pet_time > 1.4 {
             Pose { lid: 0.75, wag: 0.8, wag_hz: 3.0, head_r: lean, head_p: -0.22, ear: -0.08, ..rig::SIT }
@@ -1292,16 +1450,19 @@ impl Game {
             let at = l.head();
             self.w.hearts(at, 1);
         }
-        if l.pet_time > 3.0 && l.pet_time - dt <= 3.0 {
+        if l.pet_time > FULL_RUB && l.pet_time - dt <= FULL_RUB {
+            let at = l.head();
+            self.w.hearts(at, 6);
             self.reward(Stat::Pet, 1);
+            self.hint("card", "Right-click me for treats and tricks!", 2);
             self.s.bond = (self.s.bond + 0.004).min(1.0);
         }
         if self.l.pet <= dt * 1.5 {
-            let long = self.l.pet_time > 4.5;
+            let long = self.l.pet_time > FULL_RUB;
             self.l.pet_time = 0.0;
             self.l.rub = 0.0;
             self.l.pet = 0.0;
-            if !self.l.parked {
+            if !self.l.parked && !self.busy() {
                 self.plan(if long { vec![Do::Be(rig::LIE, 0.7), Do::Shake(0.6)] } else { vec![Do::Be(Pose { wag: 0.9, ..rig::SIT }, 1.8)] });
             }
         }
@@ -1323,6 +1484,7 @@ impl Game {
                 (self.l.peek, self.l.parked, self.l.idle) = (true, true, 0.0);
                 self.peek_dx();
                 self.snd.push(Snd::Click);
+                self.hint("peek", "Pull me up to get me out.", 1);
             }
         }
         if self.l.peek {
@@ -1461,7 +1623,10 @@ impl Game {
     /// Walk or run somewhere; true once he's there.
     fn go(&mut self, to: Vec2, speed: f32, near: f32, dt: f32) -> bool {
         let bd = &mut self.l.body;
+        let want = to;
         let to = if self.l.hiding.is_some() || matches!(self.l.todo.front(),Some(Do::Leave(..))) { to } else { self.w.clamp(to,0.32,TALL) };
+        // near the thing itself, not near the closest he can stand to it: in a corner those are different
+        let near = if want == to { near } else { (near - want.distance(to)).max(near.min(0.07)) };
         let d = to - bd.pos;
         let dist = d.length();
         if dist < near {
@@ -1506,6 +1671,7 @@ impl Game {
                     if let Some(t) = self.w.get_mut(id) {
                         t.thrown = 0.0;
                     }
+                    self.tell("Too sleepy. Maybe later.");
                     self.plan([Do::Face(p), Do::Be(rig::LIE, 3.0)]);
                 }
             }
@@ -2016,6 +2182,10 @@ impl Game {
                 }
                 k >= n as f32
             }
+            Do::Say(s) => {
+                self.tell(s);
+                true
+            }
             Do::Hearts(n) => {
                 let at = self.l.head();
                 self.w.hearts(at, n);
@@ -2142,23 +2312,28 @@ impl Game {
             }
             Do::Stay => {
                 self.l.parked = true;
-                self.l.idle = 0.0;
+                // sent to lie down, he lies down
+                self.l.idle = if self.l.last_idea == "corner" { 100.0 } else { 0.0 };
                 self.dirty = true;
                 true
             }
-            Do::Learn(tr) => {
-                if tr.is_empty() {
-                    self.tell("Close enough");
+            Do::Learn(tr, did) => {
+                if !did.is_empty() {
+                    self.tell(did);
                     return true;
                 }
                 let k = self.s.tricks.entry(tr.into()).or_insert(0.0);
                 let was = *k;
-                *k = (*k + 0.09).min(1.0);
+                *k = if *k > 0.79 { 1.0 } else { *k + 0.2 };
+                let left = crate::card::dots(*k);
                 let learnt = was < 1.0 && *k >= 1.0;
                 self.reward(Stat::Trick, if learnt { 15 } else { 1 });
+                let name = catalog::TRICKS.iter().find(|t| t.id == tr).map_or("", |t| t.name);
+                if was < 1.0 && !learnt {
+                    self.tell(&format!("Got it! {} more and I'll know it.", 5 - left));
+                }
                 if learnt {
-                    let name = catalog::TRICKS.iter().find(|t| t.id == tr).map_or("", |t| t.name);
-                    self.tell(&format!("Learned: {name}!"));
+                    self.tell(&format!("I know \"{name}\" now!"));
                     let at = self.l.head();
                     self.w.confetti(at);
                 }
@@ -2430,7 +2605,7 @@ impl Game {
         let me = self.l.body.pos;
         let flat = Vec2::new(pos.x, pos.z);
         self.l.look = Some((flat, pos.y));
-        let aim = self.w.clamp(flat + Vec2::new(v.x, v.z) * 0.22, 0.3, TALL);
+        let aim = flat + Vec2::new(v.x, v.z) * 0.22;
         let d = flat.distance(me);
         // leaps for it
         if thrown && pos.y > 0.35 && pos.distance(self.l.body.mouth().0)<0.15 + Self::bite_height(k)*0.5 {
@@ -2516,7 +2691,7 @@ impl Game {
         }
         if !yours {
             // you let go. He won
-            self.tell("He wins!");
+            self.tell("I win!");
             self.reward(Stat::Tug, 2);
             if let Some(t) = self.w.get_mut(id) {
                 t.hold = Hold::Levi;
@@ -2558,7 +2733,7 @@ impl Game {
             if let Some(t) = self.w.get_mut(id) {
                 t.hold = Hold::Levi;
             }
-            self.tell("He wins!");
+            self.tell("I win!");
             self.reward(Stat::Tug, 2);
             self.l.todo.extend([Do::Zoom(3.0), Do::Kill(1.2), Do::BringIt(0.0)]);
             return true;
@@ -2772,11 +2947,13 @@ impl Game {
             }
             "sit" => {
                 let s = r(self, 6.0, 20.0);
-                vec![Do::Face(me + Vec2::new(r(self, -0.8, 0.8), 1.0)), Do::Be(rig::SIT, s)]
+                let me = self.aside(me);
+                vec![Do::Go(me, WALK, 0.15), Do::Face(me + Vec2::new(r(self, -0.8, 0.8), 1.0)), Do::Be(rig::SIT, s)]
             }
             "lie" => {
                 let s = r(self, 12.0, 40.0);
-                vec![Do::Face(me + Vec2::new(r(self, -1.5, 1.5), 1.0)), Do::Be(rig::SIT, 0.6), Do::Be(rig::LIE, s), Do::Be(rig::HEAD_DOWN, s * 0.5), Do::Be(rig::SIT, 0.8)]
+                let me = self.aside(me);
+                vec![Do::Go(me, WALK, 0.15), Do::Face(me + Vec2::new(r(self, -1.5, 1.5), 1.0)), Do::Be(rig::SIT, 0.6), Do::Be(rig::LIE, s), Do::Be(rig::HEAD_DOWN, s * 0.5), Do::Be(rig::SIT, 0.8)]
             }
             "nap" => {
                 let s = r(self, 90.0, 300.0) * if self.night() || self.quiet_now() { 4.0 } else { 1.0 };
@@ -2937,13 +3114,18 @@ impl Game {
             self.s.bond = (self.s.bond + 0.01).min(1.0);
             self.dirty = true;
         }
-        let birthday = self.s.settings.birthday == Some((self.clock.1, self.clock.2));
+        let leap = day.get(..4).and_then(|y| y.parse::<u32>().ok()).is_some_and(|y| y % 4 == 0);
+        let birthday = self.s.settings.birthday.is_some_and(|b| b == (self.clock.1, self.clock.2) || b == (2, 29) && !leap && (self.clock.1, self.clock.2) == (2, 28));
         if self.l.parked && !birthday {
             return;
         }
         if fresh || away_hours > 4.0 {
             let to = self.beside_cursor(0.6);
             let mut v = vec![Do::Go(to, RUN, 0.3), Do::Spin(0.6), Do::Leap(to, 0.3, 0.45), Do::Hearts(5), Do::Bark(1), Do::Be(rig::BOW, 1.2)];
+            if self.s.hints.is_empty() && self.s.stats.is_empty() {
+                *self.s.hints.entry("hello".into()).or_insert(0) += 1;
+                v.extend([Do::Face(to + Vec2::Y), Do::Say("Hi, I'm Levi! Rub my head."), Do::Be(Pose { wag: 1.0, tongue: 0.4, jaw: 0.25, ..rig::SIT }, 5.0)]);
+            }
             if away_hours > 72.0 {
                 v.extend([Do::Zoom(6.0), Do::Hearts(6)]);
             }
@@ -3275,5 +3457,53 @@ mod tests {
             g.cursor_idle = 100.0;
         }
         assert!(g.w.things.len() <= 12 && g.w.puffs.len() < 20);
+    }
+}
+
+#[cfg(test)]
+mod edges {
+    use super::*;
+    use crate::win::RECT;
+    /// A toy anywhere on the screen, right up against any edge: he gets it, or he leaves it. He never stands there wanting it.
+    #[test]
+    fn never_stuck_on_a_toy_at_the_edge() {
+        let mut worst = (0.0f32, String::new());
+        let mut missed = vec![];
+        for kind in ["tennis_ball", "old_soccer_ball", "stick", "rope", "frisbee", "biscuit"] {
+            for (nx, ny) in [(0.0, 0.0), (0.5, 0.0), (1.0, 0.0), (0.0, 0.3), (1.0, 0.3), (0.0, 0.6), (1.0, 0.6), (0.0, 1.0), (0.5, 1.0), (1.0, 1.0)] {
+                let mut s = Save::default();
+                s.owned.insert(kind.into(), 3);
+                s.settings.wild = false;
+                s.settings.presents = false;
+                s.needs.food = 0.5;
+                let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+                let mut g = Game::new(s, 7, vec![(screen, RECT { bottom: 1032, ..screen })], 150.0);
+                g.w.cursor = Vec2::new(960.0, 900.0);
+                g.take_out(kind, false);
+                let Some(id) = g.w.find(kind) else { continue };
+                g.l.todo.clear();
+                g.l.body.pos = g.w.to_floor(Vec2::new(960.0, 800.0));
+                g.l.body.replant();
+                let to = g.w.to_floor(Vec2::new(1920.0 * nx, 1032.0 * ny));
+                g.w.shove(id, Vec3::new(to.x, 0.3, to.y));
+                g.update(1.0 / 60.0);
+                g.plan([if kind == "biscuit" { Do::Eat(id, 0.0) } else { Do::Fetch(id, 0.0) }]);
+                let (mut still, mut had) = (0.0f32, false);
+                for f in 0..60 * 24 {
+                    g.update(1.0 / 60.0);
+                    had |= g.l.mouth == Some(id) || g.w.get(id).is_none_or(|t| t.wear > 0.0);
+                    let after = matches!(g.l.todo.front(), Some(Do::Fetch(..) | Do::GoThing(..) | Do::Take(_) | Do::Eat(..))) && !had;
+                    still = if after && g.l.body.vel.length() < 0.15 { still + 1.0 / 60.0 } else { 0.0 };
+                    if still > worst.0 {
+                        worst = (still, format!("{kind} at {nx},{ny} after {:.0}s {:?}", f as f32 / 60.0, g.l.todo.front()));
+                    }
+                }
+                if !had {
+                    missed.push(format!("{kind}@{nx},{ny} rests {:?}", g.w.get(id).map(|t| g.w.to_screen(t.pos).round())));
+                }
+            }
+        }
+        eprintln!("worst wait {:.1}s: {}\nnever got ({}): {missed:#?}", worst.0, worst.1, missed.len());
+        assert!(worst.0 < 2.0 && missed.is_empty());
     }
 }

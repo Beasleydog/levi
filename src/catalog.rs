@@ -303,7 +303,7 @@ pub fn slot(id: &str) -> &'static str {
     }
 }
 /// The closet's shelves, top to toe.
-pub const PLACES: [(&str, &str); 7] = [("head", "Hats"), ("eyes", "Glasses"), ("neck", "Neck"), ("body", "Clothes"), ("back", "Back"), ("feet", "Shoes"), ("tail", "Tail")];
+pub const PLACES: [(&str, &str); 7] = [("head", "Hats"), ("eyes", "Glasses"), ("neck", "Neck"), ("body", "Outfits"), ("back", "Back"), ("feet", "Shoes"), ("tail", "Tail")];
 
 /// The colour it comes in, if it can be dyed.
 pub fn dye(id: &str) -> Option<usize> {

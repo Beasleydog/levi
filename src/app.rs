@@ -11,6 +11,7 @@ use crate::win::{self, Windows, RECT};
 use crate::world::{Hold, World};
 use glam::{Mat4, Vec2, Vec3};
 use std::sync::atomic::{AtomicU32, Ordering};
+use crate::card::{self, Card, View};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
@@ -40,6 +41,7 @@ enum On {
     Photo(usize),
     /// one he caught earlier
     Body(u32),
+    Card,
 }
 
 struct App {
@@ -56,6 +58,13 @@ struct App {
     dragging: bool,
     menu_on: Option<On>,
     hide_until: Option<Instant>,
+    /// about to go, once he's said how to get him back
+    hide_soon: Option<(Instant, Duration)>,
+    card: Option<Card>,
+    card_sprite: Option<Sprite>,
+    words: Option<(Sprite, (String, u32))>,
+    words_at: Vec2,
+    ring: Option<(Sprite, u32)>,
     veiled: bool,
     clipped: bool,
     photo_rx: Option<Receiver<Option<(photos::Src, photos::Picture)>>>,
@@ -162,14 +171,15 @@ pub fn run() {
         only = win::only_one();
     }
     let Some(_only) = only else {
-        // already here: call him over instead
-        win::send(&Cmd::Come);
+        // already here: this is how people look for his settings
+        win::send(&Cmd::Show);
+        win::open_house();
         return;
     };
     let mut app = match App::new() {
         Ok(a) => a,
         Err(e) => {
-            return win::alert("Levi", &format!("Levi couldn't get onto the screen.\n\n{e}"));
+            return win::alert("Levi", &format!("Levi couldn't start. Update your graphics driver, restart your computer, then open him again.\n\nDetails: {e}"));
         }
     };
     app.run();
@@ -186,9 +196,9 @@ impl App {
         let mut g = Game::new(s, now_unix() ^ 0x5DEECE66D, screens, ppu);
         g.has_photos = !photos::list().is_empty();
         let away = if g.s.last_seen == 0 { 24.0 } else { now_unix().saturating_sub(g.s.last_seen) as f32 / 3600.0 };
-        wins.tray(true, "Levi");
+        wins.tray(true, "Levi. Click to open his house");
         let past = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
-        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, veiled: false, clipped: false, photo_rx: None, sent_rx: None, sent: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], swap_from: None, perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
+        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, hide_soon: None, card: None, card_sprite: None, words: None, words_at: Vec2::ZERO, ring: None, veiled: false, clipped: false, photo_rx: None, sent_rx: None, sent: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], swap_from: None, perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
         a.comb();
         crate::link::want(true);
         crate::update::want(a.g.s.settings.updates);
@@ -280,7 +290,17 @@ impl App {
         } else {
             self.g.cursor_idle += dt;
         }
+        if let Some((_, long)) = self.hide_soon.filter(|h| Instant::now() >= h.0) {
+            self.hide_soon = None;
+            self.hide_until = Some(Instant::now() + long);
+            self.checked = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
+            return 60.0;
+        }
         self.point();
+        // still waiting to hear what you want
+        if self.card.is_some() && self.g.l.todo.is_empty() && self.g.l.pet <= 0.0 {
+            self.g.attend(true);
+        }
         self.tell();
         if self.g.l.perch.is_some() {
             self.ride();
@@ -319,7 +339,7 @@ impl App {
         }
         self.save(false);
         let mut fps = self.g.fps() as f32;
-        if self.over.is_some() || self.down.is_some() {
+        if (self.over.is_some() || self.card.is_some()) && self.g.cursor_idle < 3.0 || self.down.is_some() || self.g.words.as_ref().is_some_and(|w| w.1 < 0.2 || w.1 > crate::brain::saying(&w.0) - 0.3) {
             fps = fps.max(30.0);
         }
         if self.dragging || self.perch_boost.elapsed() < Duration::from_millis(700) {
@@ -346,7 +366,10 @@ impl App {
         if gone != self.veiled {
             self.veiled = gone;
             if gone {
+                self.down = None.or(self.down.filter(|d| d.0 != On::Card));
                 self.release();
+                self.shut();
+                self.g.words = None;
                 self.wins.catch(None);
                 self.stage.arrange(&mut []);
                 let _ = self.stage.commit();
@@ -581,12 +604,33 @@ impl App {
             self.release();
         }
         if let Some((on, at, when)) = self.down {
-            if !self.dragging && (px.distance(at) > 7.0 || when.elapsed() > Duration::from_millis(230) && on != On::Levi) {
+            let far = if on == On::Levi && !self.g.l.peek { self.g.w.ppu * if self.g.rubbed().is_some() { 0.8 } else { 0.32 } } else { 7.0 };
+            if !self.dragging && on != On::Card && (px.distance(at) > far || when.elapsed() > Duration::from_millis(230) && matches!(on, On::Thing(_))) {
                 self.dragging = true;
                 self.grab(on);
             }
             self.wins.catch(Some((px.x as i32, px.y as i32)));
             return;
+        }
+        if self.card.is_some() {
+            let on = self.card.as_ref().unwrap().holds(px);
+            let c = self.card.as_mut().unwrap();
+            c.hot = if on { c.at(px) } else { 0 };
+            if on {
+                if self.g.cursor_idle < 3.0 {
+                    c.near = Instant::now();
+                }
+                if c.near.elapsed() > Duration::from_secs(25) {
+                    return self.shut();
+                }
+                self.over = Some(On::Card);
+                win::hand(if c.hot > 0 { win::Hand::Point } else { win::Hand::Arrow });
+                return self.wins.catch(Some((px.x as i32, px.y as i32)));
+            }
+            // a click anywhere else puts it away, and so does losing interest
+            if win::button_down() || c.near.elapsed() > Duration::from_secs(12) {
+                self.shut();
+            }
         }
         let g = &self.g;
         let him = g.on_him(px);
@@ -607,6 +651,7 @@ impl App {
             }
         }
         self.over = over;
+        win::hand(if over == Some(On::Levi) { win::Hand::Open } else { win::Hand::Point });
         self.wins.catch(over.map(|_| (px.x as i32, px.y as i32)));
     }
 
@@ -614,6 +659,7 @@ impl App {
         let px = self.g.w.cursor;
         match on {
             On::Levi => self.g.pick_up(),
+            On::Card => {}
             On::Body(id) => {
                 let at = self.g.w.hand(0.5);
                 if let Some(c) = self.g.w.beast_mut(id) {
@@ -678,7 +724,7 @@ impl App {
     }
 
     fn release(&mut self) {
-        let Some((on, _, _)) = self.down.take() else { return };
+        let Some((on, from, _)) = self.down.take() else { return };
         let was = std::mem::take(&mut self.dragging);
         let px = self.g.w.cursor;
         match on {
@@ -690,7 +736,15 @@ impl App {
                 self.g.put_down(ledge(feet.x, feet.y, ppu * 0.42).filter(|l| l.2 > top));
             }
             On::Levi if self.g.l.peek => self.g.boop(),
-            On::Levi => self.g.click(),
+            // that was a rub, not a click
+            On::Levi if self.g.rubbed().is_some() || px.distance(from) > 7.0 => {}
+            On::Levi => self.g.pat(),
+            On::Card => {
+                let id = self.card.as_ref().map_or(0, |c| c.at(px));
+                if id > 0 && self.card.as_ref().is_some_and(|c| c.since.elapsed() > Duration::from_millis(350)) {
+                    return self.chosen(id);
+                }
+            }
             On::Body(id) if was => {
                 if let Some(c) = self.g.w.beast_mut(id).filter(|c| c.by_hand) {
                     c.by_hand = false;
@@ -714,11 +768,12 @@ impl App {
                         p.held = false;
                         p.resizing = false;
                     } else {
-                        let d = Vec2::from_angle(-p.rot).rotate(px - p.c) - Vec2::new(p.half().x, -p.half().y);
-                        if d.distance(Vec2::new(-16.0, 16.0)) < 15.0 {
+                        let d = Vec2::from_angle(-p.rot).rotate(px - p.c);
+                        let [shut, keep] = photo_buttons(p).map(|b| (d.x - b.0).abs() < b.1 && (d.y + p.half().y - 16.0).abs() < 14.0);
+                        if shut {
                             p.gone = true;
                             self.r.drop_texture(p.tex);
-                        } else if d.distance(Vec2::new(-46.0, 16.0)) < 15.0 {
+                        } else if keep {
                             p.pinned = !p.pinned;
                             p.dirty = true;
                         }
@@ -731,6 +786,9 @@ impl App {
     fn handle(&mut self, e: Ev) -> bool {
         match e {
             Ev::Press => {
+                if self.over != Some(On::Card) {
+                    self.shut();
+                }
                 if let Some(o) = self.over {
                     self.down = Some((o, self.g.w.cursor, Instant::now()));
                 }
@@ -745,20 +803,46 @@ impl App {
                 Some(o) => self.down = Some((o, self.g.w.cursor, Instant::now())),
                 None => {}
             },
-            Ev::Right => self.menu(self.over),
+            Ev::Right => match self.over {
+                Some(On::Thing(_) | On::Photo(_)) => self.menu(self.over),
+                Some(On::Levi) if self.card.is_none() => {
+                    self.g.attend(true);
+                    let k = win::scale_at(self.levi_rect.left, self.levi_rect.top);
+                    self.card = Some(Card::new(k));
+                    self.turn(View::Main);
+                }
+                _ => self.shut(),
+            },
             Ev::Wheel(_) => {}
             Ev::House => win::open_house(),
             Ev::Menu => self.menu(None),
             Ev::Picked(id) => return self.picked(id),
             Ev::Hotkey => {
-                self.unhide();
-                self.g.place();
+                if self.hide_until.is_some() || self.hide_soon.is_some() {
+                    self.unhide();
+                } else {
+                    self.hide_soon = Some((Instant::now(), Duration::from_secs(3600)));
+                }
             }
             Ev::Displays => self.displays(),
-            Ev::Taskbar => self.wins.tray(true, "Levi"),
+            Ev::Taskbar => self.wins.tray(true, "Levi. Click to open his house"),
+            Ev::Cmd(Cmd::Show) => self.unhide(),
             Ev::Cmd(Cmd::Quit) | Ev::Quit => return false,
             Ev::Cmd(Cmd::Box(r, pid)) => self.toybox = (r[2] > r[0]).then_some((r, pid)),
             Ev::Cmd(Cmd::Away) => self.hide_until = self.hide_until.max(Some(Instant::now() + Duration::from_secs(4))),
+            Ev::Cmd(Cmd::Dev(d)) if d == "right" && photos::DEV => win::push(Ev::Right),
+            // press a button on the card with the pretend mouse
+            Ev::Cmd(Cmd::Dev(d)) if d.starts_with("tap ") && photos::DEV => {
+                match self.card.as_ref().and_then(|c| c.spot(d[4..].parse().unwrap_or(0))) {
+                    Some(p) => {
+                        crate::pretend::slide(p.into(), 0.0, false);
+                        self.g.w.cursor = p;
+                        self.point();
+                        crate::pretend::slide(p.into(), 0.0, true);
+                    }
+                    None => eprintln!("no button {d}"),
+                }
+            }
             // checks only: hide without waiting for a full screen window
             Ev::Cmd(Cmd::Dev(d)) if d == "menu" && std::env::var_os("LEVI_DATA").is_some() => win::start_menu(true),
             Ev::Cmd(Cmd::Dev(d)) if d == "hide" && std::env::var_os("LEVI_DATA").is_some() => self.hide_until = Some(Instant::now() + Duration::from_secs(12)),
@@ -789,7 +873,9 @@ impl App {
                     }
                 }
                 let held = matches!(c, Cmd::TakeOut(_, true));
-                self.unhide();
+                if !matches!(c, Cmd::Settings(_)) {
+                    self.unhide();
+                }
                 self.g.command(c);
                 if held {
                     // carried straight out of the House window
@@ -806,9 +892,71 @@ impl App {
     }
 
     fn unhide(&mut self) {
+        self.hide_soon = None;
         if self.hide_until.take().is_some() {
             self.checked = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
         }
+    }
+
+    fn shut(&mut self) {
+        let Some(c) = self.card.take() else { return };
+        for (_, t) in c.pics {
+            self.r.drop_texture(t);
+        }
+        self.card_sprite = None;
+        self.g.attend(false);
+    }
+    /// Show this side of the card.
+    fn turn(&mut self, v: View) {
+        let him = self.levi_rect;
+        let mid = Vec2::new((him.left + him.right) as f32 / 2.0, (him.top + him.bottom) as f32 / 2.0);
+        let on = self.g.w.screen_at(mid).1;
+        if let Some(c) = &mut self.card {
+            c.view = v;
+            c.since = Instant::now();
+            c.near = Instant::now();
+            c.lay(&self.g, &him, &on);
+        }
+    }
+    /// A button on the card.
+    fn chosen(&mut self, id: usize) {
+        use crate::card::*;
+        self.g.snd.push(Snd::Click);
+        let v = match id {
+            BACK => View::Main,
+            TREAT => View::Treat,
+            PLAY => View::Play,
+            TRICKS => View::Tricks,
+            HIDE => View::Hide,
+            _ => {
+                // tricks stay up, so you can ask again and watch the dots fill in
+                if !(60..100).contains(&id) {
+                    self.shut();
+                }
+                match id {
+                    TOYBOX => win::open_house_at("Toy box"),
+                    SHOP => win::open_house_at("Treats"),
+                    100..=199 => {
+                        if let Some(f) = catalog::of(Cat::Food).nth(id - 100) {
+                            self.g.feed(f.id);
+                        }
+                    }
+                    200..=299 => {
+                        if let Some(t) = catalog::ITEMS.get(id - 200) {
+                            self.g.play(t.id);
+                        }
+                    }
+                    _ => {
+                        if !self.picked(id) {
+                            crate::app::win::push(Ev::Quit);
+                        }
+                    }
+                }
+                self.g.dirty = true;
+                return;
+            }
+        };
+        self.turn(v);
     }
 
     fn menu(&mut self, on: Option<On>) {
@@ -821,7 +969,7 @@ impl App {
                 if t.loose && t.kind.cat == Cat::Find {
                     add(40, "Keep it in the collection");
                 } else {
-                    add(40, &format!("Put away the {}", t.kind.name.to_lowercase()));
+                    add(40, "Put it away");
                 }
                 add(41, "Put everything away");
             }
@@ -829,7 +977,7 @@ impl App {
                 if photos::DEV {
                     add(50, "Open the original");
                 }
-                add(51, "Keep it here");
+                add(51, "Keep it on screen");
                 add(52, "Close");
             }
             _ => {
@@ -837,50 +985,19 @@ impl App {
                     add(8, "Bring Levi back");
                     add(0, "");
                 }
-                let parked = self.g.l.parked;
-                add(1, if self.g.l.peek { "OK, out you come" } else if parked { "OK, up you get" } else { "Sit and stay" });
                 add(2, "Come here");
-                if !self.g.l.peek {
-                    add(4, "Peek over the bottom edge");
-                }
-                add(3, if cfg!(windows) { "Go to your spot\tCtrl+Alt+L" } else { "Go to your spot\tControl+Option+L" });
-                add(0, "");
-                let food: Vec<_> = catalog::of(Cat::Food).enumerate().filter(|(_, i)| self.g.s.has(i.id) > 0).collect();
-                if food.is_empty() {
-                    add(9, "Buy some treats...");
+                if self.g.l.parked {
+                    add(1, "Get up");
                 } else {
-                    add(0, ">Give him a treat");
-                    for (i, f) in food {
-                        add(100 + i, &format!("{}  ({})", f.name, self.g.s.has(f.id)));
-                    }
-                    add(0, "<");
-                }
-                let toys: Vec<_> = catalog::ITEMS.iter().enumerate().filter(|(_, i)| matches!(i.cat, Cat::Toy | Cat::Home) && self.g.s.has(i.id) > 0).collect();
-                add(0, ">Toys");
-                for (i, t) in toys {
-                    add(200 + i, &if self.g.w.find(t.id).is_some() { format!("{}  (out)", t.name) } else { t.name.to_string() });
+                    add(3, "Go lie down");
                 }
                 add(0, "");
-                add(41, "Put everything away");
-                add(0, "<");
-                add(0, ">Play");
-                add(20, "Hide and seek");
-                if self.g.has_photos {
-                    add(21, "Fetch me a photo");
-                }
-                add(22, "Agility course");
-                add(23, "Bath time");
-                add(0, "<");
-                add(0, ">Tricks");
-                for (i, t) in catalog::TRICKS.iter().enumerate() {
-                    add(60 + i, t.name);
-                }
-                add(0, "<");
-                add(24, "Take his picture");
+                add(9, "Levi's House");
                 add(0, "");
-                add(9, "Open Levi's House");
-                add(7, "Hide him for an hour");
-                add(10, "Quit");
+                if self.hide_until.is_none() {
+                    add(7, if cfg!(windows) { "Hide for an hour\tCtrl+Alt+L" } else { "Hide for an hour\tControl+Option+L" });
+                }
+                add(10, "Quit Levi");
             }
         }
         self.wins.menu(m);
@@ -912,16 +1029,22 @@ impl App {
                 }
             }
             (1, _) => self.g.click(),
-            (2, _) => self.g.come(),
+            (2, _) => {
+                self.unhide();
+                self.g.come()
+            }
             (4, _) => self.g.go_peek(),
             (3, _) => {
                 if !self.g.l.parked {
                     self.g.place()
                 }
             }
-            (7, _) => {
-                self.hide_until = Some(Instant::now() + Duration::from_secs(3600));
-                self.checked = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
+            (6 | 7, _) => {
+                let key = if cfg!(windows) { "Ctrl+Alt+L" } else { "Control+Option+L" };
+                let how = if win::hotkey() { format!("Press {key}.") } else { "Right-click my icon by the clock.".into() };
+                self.g.tell(&if id == 7 { format!("Back in an hour! Need me sooner? {how}") } else { format!("OK! Want me back? {how}") });
+                // long enough to read
+                self.hide_soon = Some((Instant::now() + Duration::from_millis(3200), Duration::from_secs(if id == 7 { 3600 } else { 3600 * 24 * 365 })));
             }
             (8, _) => self.unhide(),
             (9, _) => win::open_house(),
@@ -1025,6 +1148,7 @@ impl App {
     }
     /// The graphics driver restarted: build it all again.
     fn rebuild(&mut self) {
+        self.shut();
         let Ok(r) = Renderer::new() else { return };
         let Ok(s) = Stage::new(&r, &self.wins) else { return };
         self.r = r;
@@ -1033,6 +1157,7 @@ impl App {
         self.levi = None;
         self.order.clear();
         self.g.w.photos.clear();
+        (self.words, self.ring, self.card_sprite, self.card) = (None, None, None, None);
         for t in &mut self.g.w.things {
             t.sprite = None;
             t.drawn = None;
@@ -1220,6 +1345,19 @@ impl App {
                 let mut s = std::mem::take(&mut self.scene);
                 s.clear();
                 photo_quads(p, &mut s);
+                if p.hover || p.held {
+                    for (x, w, t, on) in photo_buttons(p) {
+                        let c = p.c + Vec2::from_angle(p.rot).rotate(Vec2::new(x, 16.0 - p.half().y));
+                        let mut q = Quad::new(Q::Panel, c, Vec2::new(w, 12.0), if on { [0.05, 0.47, 0.65, 0.96] } else { [0.15, 0.15, 0.18, 0.92] }).rot(p.rot);
+                        q.tex = 990;
+                        s.over.push(q);
+                        for mut l in self.r.text(t, Vec2::ZERO, 16.0, [1.0; 4]) {
+                            l.c = c + Vec2::from_angle(p.rot).rotate(l.c);
+                            l.rot = p.rot;
+                            s.over.push(l);
+                        }
+                    }
+                }
                 self.r.draw(rect, ppu, &s, &[Mat4::IDENTITY])?;
                 self.scene = s;
                 let p = &mut self.g.w.photos[i];
@@ -1246,6 +1384,8 @@ impl App {
             }
             self.stage.put(&self.r, p.sprite.as_mut().unwrap(), at(&rect), size(&rect))?;
         }
+
+        self.talk()?;
 
         // back to front
         let mut list: Vec<(f32, u64, &mut Sprite)> = vec![];
@@ -1283,6 +1423,15 @@ impl App {
                 list.push((1e6, 4 << 40 | p.id as u64, s));
             }
         }
+        if let Some((s, _)) = &mut self.ring {
+            list.push((2e6, 7 << 40, s));
+        }
+        if let Some(s) = &mut self.card_sprite {
+            list.push((3e6, 8 << 40, s));
+        }
+        if let Some((s, _)) = &mut self.words {
+            list.push((4e6, 9 << 40, s));
+        }
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
         if !list.iter().map(|l| l.1).eq(self.order.iter().copied()) {
             self.order = list.iter().map(|l| l.1).collect();
@@ -1291,6 +1440,101 @@ impl App {
         }
         self.stage.commit()
     }
+
+    /// What he's saying, how the rubbing's going, and the card.
+    fn talk(&mut self) -> Result<()> {
+        let o = self.wins.origin;
+        let at = |r: &RECT| (r.left - o.0, r.top - o.1);
+        let ppu = self.g.w.ppu;
+        let mut head = self.g.w.to_screen(self.g.l.head() + Vec3::Y * 0.10);
+        let k = win::scale_at(head.x as i32, head.y as i32);
+        let mut on = self.g.w.screen_at(head).1;
+        // he doesn't talk over the card
+        if let Some(c) = &self.card {
+            if head.x < c.rect.left as f32 { on.right = c.rect.left } else if head.x > c.rect.right as f32 { on.left = c.rect.right }
+        }
+        let rub = if self.g.l.hidden { None } else { self.g.rubbed() };
+        if let Some(f) = rub {
+            let step = (f * 28.0) as u32;
+            let c = Vec2::new(head.x, (head.y - 32.0 * k).max(on.top as f32 + 34.0 * k)).round();
+            let mut s = Scene::default();
+            let rect = card::ring(c, k, step as f32 / 28.0, &mut s);
+            match &mut self.ring {
+                Some((sp, was)) if *was == step => self.stage.place(sp, at(&rect)),
+                _ => {
+                    self.r.draw(rect, ppu, &s, &[Mat4::IDENTITY])?;
+                    let mut sp = match self.ring.take() {
+                        Some(r) => r.0,
+                        None => self.stage.sprite()?,
+                    };
+                    self.stage.put(&self.r, &mut sp, at(&rect), size(&rect))?;
+                    self.ring = Some((sp, step));
+                }
+            }
+            head.y = c.y - 32.0 * k;
+        } else {
+            self.ring = None;
+        }
+        if let (Some((t, age)), false) = (&self.g.words, self.g.l.hidden) {
+            let left = crate::brain::saying(t) - age;
+            let fade = ((age / 0.12).min(left / 0.22).clamp(0.0, 1.0) * 5.0).ceil() as u32;
+            // it drifts after him, and doesn't jump about with every nod
+            if self.words.is_none() {
+                self.words_at = head;
+            }
+            self.words_at += (head - self.words_at) * if head.distance(self.words_at) > 60.0 * k { 0.35 } else { 0.12 };
+            let mut s = Scene::default();
+            let rect = card::bubble(&self.r, t, self.words_at.round(), &on, k, fade as f32 / 5.0, &mut s);
+            let edge = self.words_at.x < on.left as f32 + 170.0 * k || self.words_at.x > on.right as f32 - 170.0 * k;
+            match &mut self.words {
+                // near the side of the screen its tail moves along it
+                Some((sp, was)) if was.0 == *t && was.1 == fade && !edge => self.stage.place(sp, at(&rect)),
+                _ => {
+                    self.r.draw(rect, ppu, &s, &[Mat4::IDENTITY])?;
+                    let key = (t.clone(), fade);
+                    let mut sp = match self.words.take() {
+                        Some(w) => w.0,
+                        None => self.stage.sprite()?,
+                    };
+                    self.stage.put(&self.r, &mut sp, at(&rect), size(&rect))?;
+                    self.words = Some((sp, key));
+                }
+            }
+        } else {
+            self.words = None;
+        }
+        let Some(c) = &mut self.card else { return Ok(()) };
+        // a picture or two at a time, so opening it never makes him stumble
+        for _ in 0..2 {
+            let Some(p) = c.wants() else { break };
+            let slot = crate::house::small(&mut self.r, &p, &wearing(&self.g.s)).and_then(|(w, h, px)| self.r.add_texture(w, h, &px)).unwrap_or(usize::MAX);
+            c.pics.insert(p, slot);
+        }
+        // his dots fill in while you watch
+        let state = self.g.s.tricks.values().map(|v| (v * 10.0) as u64).sum::<u64>() * 100 + c.pics.len() as u64;
+        let key = (c.view, c.hot, state);
+        if c.drawn != Some(key) {
+            if c.drawn.is_some_and(|d| d.2 / 100 != state / 100) {
+                let (rect, him) = (c.rect, self.levi_rect);
+                c.lay(&self.g, &him, &self.g.w.screen_at(Vec2::new(rect.left as f32, rect.top as f32)).1);
+            }
+            let mut s = Scene::default();
+            let rect = c.draw(&self.r, &mut s);
+            self.r.draw(rect, ppu, &s, &[Mat4::IDENTITY])?;
+            c.drawn = Some(key);
+            if self.card_sprite.is_none() {
+                self.card_sprite = Some(self.stage.sprite()?);
+            }
+            self.stage.put(&self.r, self.card_sprite.as_mut().unwrap(), at(&rect), size(&rect))?;
+        }
+        Ok(())
+    }
+}
+
+/// The two buttons on a photo you're pointing at: (middle, half width, word, lit).
+fn photo_buttons(p: &crate::world::Photo) -> [(f32, f32, &'static str, bool); 2] {
+    let x = p.half().x;
+    [(x - 34.0, 27.0, "Close", false), (x - 91.0, 27.0, if p.pinned { "Kept" } else { "Keep" }, p.pinned)]
 }
 
 pub fn photo_quads(p: &crate::world::Photo, s: &mut Scene) {
@@ -1305,8 +1549,6 @@ pub fn photo_quads(p: &crate::world::Photo, s: &mut Scene) {
     q.tex = p.tex;
     s.under.push(q);
     if p.hover || p.held {
-        s.over.push(Quad::new(Q::Close, turn(Vec2::new(h.x - 16.0, -h.y + 16.0)), Vec2::splat(12.0), [0.15, 0.15, 0.18, 0.92]).rot(p.rot));
-        s.over.push(Quad::new(Q::Pin, turn(Vec2::new(h.x - 46.0, -h.y + 16.0)), Vec2::splat(12.0), if p.pinned { [0.85, 0.25, 0.22, 0.95] } else { [0.15, 0.15, 0.18, 0.92] }).rot(p.rot));
         for k in 0..3 {
             s.over.push(Quad::new(Q::Dot, turn(h - Vec2::new(6.0 + 5.0 * k as f32, 16.0 - 5.0 * k as f32)), Vec2::splat(1.7), [0.45, 0.45, 0.48, 0.9]));
         }

@@ -306,5 +306,19 @@ pub const BEG: Pose = Pose { hip: -0.30, chest: 0.16, fwd: 0.06, foot: [[-0.01, 
 pub const PAW: Pose = Pose { foot: [[0.0, 0.27, 0.13], [0.0, 0.0, -0.04], [0.045, 0.0, 0.17], [0.045, 0.0, 0.17]], head_r: 0.12, ..SIT };
 pub const LEG_UP: Pose = Pose { hip: 0.01, foot: [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.17, 0.22, -0.02], [0.0, 0.0, 0.0]], head_p: 0.05, lid: 0.45, tail: 0.0, ..P0 };
 pub const EAT: Pose = Pose { chest: -0.09, neck: 1.2, head_p: 0.85, tail: 0.2, wag: 0.5, wag_hz: 2.6, ..P0 };
+/// How each trick looks at its best, and which way to stand so you can see it.
+pub fn trick(id: &str) -> (Pose, f32) {
+    let glad = Pose { jaw: 0.35, tongue: 0.4, head_p: -0.10, wag: 0.0, ..SIT };
+    match id {
+        "paw" => (Pose { foot: [[-0.02, 0.0, -0.04], [0.05, 0.40, 0.20], SIT.foot[2], SIT.foot[3]], head_r: 0.12, ..glad }, 0.35),
+        "spin" => (Pose { bend: 0.7, head_y: 0.5, jaw: 0.4, tongue: 0.5, wag: 0.0, ..STAND }, 1.0),
+        "speak" => (Pose { jaw: 0.95, head_p: -0.35, ear: 0.2, wag: 0.0, ..SIT }, 0.6),
+        "beg" => (Pose { jaw: 0.35, tongue: 0.4, wag: 0.0, ..BEG }, 0.8),
+        "roll" => (Pose { wag: 0.0, ..BACK }, 0.9),
+        "bow" => (Pose { wag: 0.0, ..BOW }, 0.7),
+        "dead" => (DEAD, 0.8),
+        _ => (glad, 0.2),
+    }
+}
 pub const DEAD: Pose = Pose { jaw: 0.5, tongue: 0.9, lid: 0.7, wag: 0.0, ..SIDE };
 pub const PULL: Pose = Pose { hip: -0.09, chest: -0.14, fwd: -0.07, neck: 0.55, head_p: -0.05, tail: 0.2, wag: 0.4, jaw: 0.28, ear: 0.05, foot: [[0.02, 0.0, 0.05], [0.02, 0.0, 0.05], [0.03, 0.0, 0.03], [0.03, 0.0, 0.03]], ..P0 };

@@ -7,6 +7,7 @@ mod house;
 mod link;
 mod photos;
 mod sound;
+mod card;
 mod catalog;
 mod save;
 #[cfg(windows)]

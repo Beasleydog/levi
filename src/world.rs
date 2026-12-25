@@ -389,6 +389,14 @@ impl World {
         at.distance(t.from) / (r.right - r.left).max(1) as f32
     }
 
+    /// Put it exactly here.
+    pub fn shove(&mut self, id: u32, to: Vec3) {
+        let Some(t) = self.things.iter_mut().find(|t| t.id == id) else { return };
+        for (n, &h) in t.body.iter().chain(&t.chain).enumerate() {
+            self.phys.bodies[h].set_translation(v3(to + Vec3::X * n as f32 * 0.03), true);
+        }
+        t.pos = to;
+    }
     /// Give it a shove.
     pub fn kick(&mut self, id: u32, v: Vec3, spin: Vec3) {
         let at = self.get(id).map(|t| self.to_screen(t.pos)).unwrap_or_default();

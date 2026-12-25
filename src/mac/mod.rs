@@ -88,6 +88,23 @@ fn top_left(r: CGRect) -> RECT {
 
 // ---- the pieces macOS talks to ------------------------------------------------------------------
 
+/// What the pointer looks like while it's on something of his.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Hand {
+    Point = 0,
+    Open = 1,
+    Arrow = 2,
+}
+static LOOK: AtomicU32 = AtomicU32::new(0);
+static KEY: AtomicU32 = AtomicU32::new(0);
+/// Did we get Control+Option+L, or has something else got it?
+pub fn hotkey() -> bool {
+    KEY.load(Ordering::Relaxed) == 1
+}
+pub fn hand(h: Hand) {
+    LOOK.store(h as u32, Ordering::Relaxed);
+}
+
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -117,7 +134,12 @@ define_class!(
         }
         #[unsafe(method(resetCursorRects))]
         fn cursor(&self) {
-            self.addCursorRect_cursor(self.bounds(), &NSCursor::pointingHandCursor());
+            let c = match LOOK.load(Ordering::Relaxed) {
+                1 => NSCursor::openHandCursor(),
+                2 => NSCursor::arrowCursor(),
+                _ => NSCursor::pointingHandCursor(),
+            };
+            self.addCursorRect_cursor(self.bounds(), &c);
         }
     }
 );
@@ -166,6 +188,7 @@ pub struct Windows {
     overlays: Vec<(Retained<NSPanel>, Retained<CALayer>)>,
     hand: Retained<NSPanel>,
     hand_up: bool,
+    look: u32,
     pub origin: (i32, i32),
     helper: Retained<Helper>,
     paw: Option<Retained<NSStatusItem>>,
@@ -206,9 +229,9 @@ impl Windows {
         // said out loud, this makes even a clear window take clicks
         hand.setIgnoresMouseEvents(false);
         hand.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.004)));
-        let mut s = Windows { overlays: vec![], hand, hand_up: false, origin: (0, 0), helper, paw: None, asked: None, _awake: awake };
+        let mut s = Windows { overlays: vec![], hand, hand_up: false, look: 0, origin: (0, 0), helper, paw: None, asked: None, _awake: awake };
         s.fit();
-        hotkey();
+        grab_key();
         listen();
         Ok(s)
     }
@@ -244,6 +267,13 @@ impl Windows {
         match at {
             Some((x, y)) => {
                 let k = unit() as f64;
+                let look = LOOK.load(Ordering::Relaxed);
+                if look != self.look {
+                    self.look = look;
+                    if let Some(v) = self.hand.contentView() {
+                        self.hand.invalidateCursorRectsForView(&v);
+                    }
+                }
                 self.hand.setFrameOrigin(CGPoint { x: x as f64 / k - HALF, y: tall() - y as f64 / k - HALF });
                 if !self.hand_up {
                     self.hand.orderFrontRegardless();
@@ -428,7 +458,7 @@ pub fn srgb(s: &AnyObject) {
 }
 
 /// Control Option L sends him to his spot from anywhere.
-fn hotkey() {
+fn grab_key() {
     extern "C" fn pressed(_: Ref, _: Ref, _: Ref) -> i32 {
         push(Ev::Hotkey);
         0
@@ -438,7 +468,8 @@ fn hotkey() {
         let mut out = std::ptr::null();
         let t = GetApplicationEventTarget();
         InstallEventHandler(t, pressed, 1, &EventKind { class: key, kind: 5 }, std::ptr::null(), &mut out);
-        RegisterEventHotKey(37, 0x1000 | 0x0800, HotKeyId { sign: u32::from_be_bytes(*b"Levi"), id: 1 }, t, 0, &mut out);
+        let bad = RegisterEventHotKey(37, 0x1000 | 0x0800, HotKeyId { sign: u32::from_be_bytes(*b"Levi"), id: 1 }, t, 0, &mut out);
+        KEY.store((bad == 0) as u32, Ordering::Relaxed);
     }
 }
 
@@ -650,6 +681,14 @@ pub fn house_scale(_: f32) -> f32 {
 }
 
 pub fn open_house() {
+    open_house_at("")
+}
+/// The House, at this page.
+pub fn open_house_at(page: &str) {
+    if !page.is_empty() {
+        // one that's open already looks for this
+        let _ = std::fs::write(crate::save::dir().join("page"), page);
+    }
     static HOUSE: Mutex<Option<std::process::Child>> = Mutex::new(None);
     let mut h = HOUSE.lock().unwrap();
     if let Some(c) = h.as_mut() {

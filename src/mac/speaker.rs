@@ -32,6 +32,11 @@ impl Voice {
             on.as_bool().then_some(Voice(p))
         })
     }
+    pub fn again(&mut self, pcm: Vec<i16>) {
+        if let Some(v) = Voice::play(crate::sound::RATE, pcm) {
+            *self = v;
+        }
+    }
     pub fn done(&mut self) -> bool {
         let on: Bool = unsafe { msg_send![&*self.0, isPlaying] };
         !on.as_bool()
