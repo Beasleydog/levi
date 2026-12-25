@@ -159,7 +159,7 @@ kbd { padding: 2px 9px 3px; border-radius: 7px; background: var(--card); box-sha
   /* on small screens the shelf slides sideways */
   .shelf { display: flex; overflow-x: auto; gap: 12px; scroll-snap-type: x proximity; scroll-padding: var(--gut); }
   .shelf li { flex: 0 0 158px; scroll-snap-align: start; }
-  .hunt .pic { width: 118vw; margin: 30px 0 -4vw calc(-6vw - var(--gut)); }
+  .hunt .pic { width: 100%; margin: 24px 0 0; }
   .cut .pic { order: 2; width: 114vw; margin: 30px 0 -7vw calc(-13vw - var(--gut)); }
   .faq { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .answers { order: 1; padding: 24px 0 8px; }
