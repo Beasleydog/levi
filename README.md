@@ -21,6 +21,8 @@ The Mac app isn't signed, so the first time macOS refuses to open it. Go to Syst
 
 ## What he uses the internet for
 
+On Windows he puts himself in the Start menu (press the Windows key and type Levi) and in the system's list of apps. Uninstall him there, or in Settings under the extra settings. He'll ask first. His save goes to the Recycle Bin or Trash; pictures you took of him stay in Pictures.
+
 He keeps one line open to levi.samschneider.dev and only listens on it. It can ask him for a short list of things (an animal, a photo from his own album, a picture kept on that site, zoomies and so on) and tell him there's an update. The line is always on; Settings has a switch for updates. The site can't see your screen or files. Like any website it can see the address you connect from.
 
 ## Sending out a new version

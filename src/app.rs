@@ -192,6 +192,10 @@ impl App {
         a.comb();
         crate::link::want(true);
         crate::update::want(a.g.s.settings.updates);
+        if crate::update::build() > 0 && std::env::var_os("LEVI_DATA").is_none() {
+            win::listed(true);
+            win::start_menu(true);
+        }
         // he rested while you were away
         let n = &mut a.g.s.needs;
         n.energy = (n.energy + away * 0.12).min(1.0);
@@ -754,7 +758,9 @@ impl App {
             Ev::Taskbar => self.wins.tray(true, "Levi"),
             Ev::Cmd(Cmd::Quit) | Ev::Quit => return false,
             Ev::Cmd(Cmd::Box(r, pid)) => self.toybox = (r[2] > r[0]).then_some((r, pid)),
+            Ev::Cmd(Cmd::Away) => self.hide_until = self.hide_until.max(Some(Instant::now() + Duration::from_secs(4))),
             // checks only: hide without waiting for a full screen window
+            Ev::Cmd(Cmd::Dev(d)) if d == "menu" && std::env::var_os("LEVI_DATA").is_some() => win::start_menu(true),
             Ev::Cmd(Cmd::Dev(d)) if d == "hide" && std::env::var_os("LEVI_DATA").is_some() => self.hide_until = Some(Instant::now() + Duration::from_secs(12)),
             Ev::Cmd(Cmd::Surprise(d, what)) => {
                 // never pops up over a film, or when he's been sent away

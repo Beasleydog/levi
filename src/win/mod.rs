@@ -556,6 +556,85 @@ pub fn open(path: &std::path::Path) {
     }
 }
 
+/// To the Recycle Bin, without asking.
+pub fn bin(p: &std::path::Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    // the list ends with an extra nothing
+    let from: Vec<u16> = p.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16, ..Default::default() };
+    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}
+pub fn shut_house() {
+    unsafe {
+        if let Ok(h) = FindWindowW(None, HOUSE) {
+            let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+/// His line in Windows' own list of apps, where uninstalling asks him first.
+pub fn listed(on: bool) {
+    let at = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LeviScreen");
+    unsafe {
+        if !on {
+            let _ = RegDeleteKeyW(HKEY_CURRENT_USER, at);
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        let mut k = HKEY::default();
+        if RegCreateKeyW(HKEY_CURRENT_USER, at, &mut k).is_err() {
+            return;
+        }
+        let exe = exe.display().to_string();
+        for (n, v) in [(w!("DisplayName"), "Levi".to_string()), (w!("DisplayVersion"), crate::update::build().to_string()), (w!("DisplayIcon"), exe.clone()), (w!("Publisher"), "levi.samschneider.dev".into()), (w!("UninstallString"), format!("\"{exe}\" --uninstall"))] {
+            let v: Vec<u16> = v.encode_utf16().chain([0]).collect();
+            let _ = RegSetValueExW(k, n, 0, REG_SZ, Some(std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2)));
+        }
+        let kb = std::fs::metadata(&exe).map_or(0, |m| (m.len() >> 10) as u32);
+        for (n, v) in [(w!("NoModify"), 1u32), (w!("NoRepair"), 1), (w!("EstimatedSize"), kb)] {
+            let _ = RegSetValueExW(k, n, 0, REG_DWORD, Some(&v.to_le_bytes()));
+        }
+        let _ = RegCloseKey(k);
+    }
+}
+
+/// In the Start menu, so pressing the Windows key and typing his name finds him.
+pub fn start_menu(on: bool) {
+    use windows::core::Interface;
+    use windows::Win32::System::Com::*;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        // checks make theirs somewhere out of the way
+        let dir = match std::env::var_os("LEVI_DATA") {
+            Some(d) => std::path::PathBuf::from(d),
+            None => {
+                let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None) else { return };
+                let s = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as _));
+                if s.is_empty() {
+                    return;
+                }
+                s.into()
+            }
+        };
+        let at = dir.join("Levi.lnk");
+        if !on {
+            let _ = std::fs::remove_file(at);
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        let make = || -> windows::core::Result<()> {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            l.SetPath(&HSTRING::from(exe.as_os_str()))?;
+            l.SetDescription(w!("A small black dog for your desktop"))?;
+            if let Some(d) = exe.parent() {
+                l.SetWorkingDirectory(&HSTRING::from(d.as_os_str()))?;
+            }
+            l.cast::<IPersistFile>()?.Save(&HSTRING::from(at.as_os_str()), true)
+        };
+        let _ = make();
+    }
+}
+
 pub fn autostart(on: bool) {
     unsafe {
         let mut k = HKEY::default();

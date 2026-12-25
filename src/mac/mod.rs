@@ -674,6 +674,18 @@ pub fn at_home() {
     app.activateIgnoringOtherApps(true);
 }
 
+/// To the Trash.
+pub fn bin(p: &std::path::Path) -> bool {
+    let u = NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()));
+    NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&u, None).is_ok()
+}
+/// It closes itself when it asks, and Macs let go of a running app's files anyway.
+pub fn shut_house() {}
+/// Only Windows keeps a list.
+pub fn listed(_: bool) {}
+/// Spotlight finds him by itself.
+pub fn start_menu(_: bool) {}
+
 /// Start with the Mac: a small note in the user's own LaunchAgents folder.
 pub fn autostart(on: bool) {
     let Some(home) = std::env::var_os("HOME") else { return };

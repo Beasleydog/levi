@@ -57,6 +57,9 @@ fn main() {
         }
         return;
     }
+    if has("--uninstall").is_some() {
+        return house::bye::run();
+    }
     if has("--house").is_some() {
         return house::run();
     }

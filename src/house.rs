@@ -13,6 +13,8 @@ use std::collections::HashMap;
 
 #[path = "salon.rs"]
 mod salon;
+#[path = "bye.rs"]
+pub mod bye;
 
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
@@ -110,17 +112,20 @@ pub fn run() {
     if aside {
         view = view.with_position([-4000.0, 100.0]).with_active(false).with_taskbar(false);
     }
-    let mut gpu = eframe::egui_wgpu::WgpuConfiguration::default();
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(n) = &mut gpu.wgpu_setup {
-        n.instance_descriptor.backends = if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::METAL };
-        n.power_preference = wgpu::PowerPreference::LowPower;
-    }
-    let opts = eframe::NativeOptions { viewport: view, wgpu_options: gpu, ..Default::default() };
+    let opts = eframe::NativeOptions { viewport: view, wgpu_options: gpu(), ..Default::default() };
     let _ = eframe::run_native("Levi's House", opts, Box::new(move |cc| {
         style(&cc.egui_ctx);
         win::at_home();
         Ok(Box::new(House::new(tab, aside)))
     }));
+}
+fn gpu() -> eframe::egui_wgpu::WgpuConfiguration {
+    let mut gpu = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(n) = &mut gpu.wgpu_setup {
+        n.instance_descriptor.backends = if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::METAL };
+        n.power_preference = wgpu::PowerPreference::LowPower;
+    }
+    gpu
 }
 fn wake() {
     if let Ok(e) = std::env::current_exe() {
@@ -464,7 +469,7 @@ impl House {
             // the pictures down the side first
             let first = |i: &&Item| matches!(i.id, "old_soccer_ball" | "santa_hat" | "find_photo_cat");
             catalog::ITEMS.iter().rev().filter(|i| !first(i)).chain(catalog::ITEMS.iter().filter(first)).collect()
-        }, toast: None, try_on: None, snaps: vec![], shots: HashMap::new(), big: None, rx: None, photo_count: 0, edited: None, woke: Instant::now(), moods: vec![], more: false, link: 0, polled: Instant::now(), told: None, moved: HashMap::new(), pick: None, aside, place: "head", tall: 1.0, fly: HashMap::new(), hand_at: Pos2::ZERO, salon: None, len: vec![], combed: Instant::now().checked_sub(Duration::from_secs(9999)).unwrap_or_else(Instant::now) }
+        }, toast: None, try_on: None, snaps: vec![], shots: HashMap::new(), big: None, rx: None, photo_count: 0, edited: None, woke: Instant::now(), moods: vec![], more: photos::DEV && std::env::var_os("LEVI_MORE").is_some(), link: 0, polled: Instant::now(), told: None, moved: HashMap::new(), pick: None, aside, place: "head", tall: 1.0, fly: HashMap::new(), hand_at: Pos2::ZERO, salon: None, len: vec![], combed: Instant::now().checked_sub(Duration::from_secs(9999)).unwrap_or_else(Instant::now) }
     }
     fn ask(&mut self, c: Cmd) {
         if !win::send(&c) {
@@ -1419,6 +1424,14 @@ impl House {
                         });
                         if (m, d) != b {
                             s.birthday = Some((m, d));
+                        }
+                    });
+                    let (_, r) = line(ui, "Uninstall Levi", "Takes him and his things off this computer");
+                    ui.allocate_new_ui(UiBuilder::new().max_rect(r).layout(Layout::right_to_left(Align::Center)), |ui| {
+                        if ui.button("Uninstall").clicked() {
+                            bye::ask();
+                            // he asks in a window of his own
+                            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                         }
                     });
                 }

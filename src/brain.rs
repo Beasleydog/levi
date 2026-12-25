@@ -619,7 +619,7 @@ impl Game {
             Cmd::Stray(id) => self.stray(&id),
             Cmd::Surprise(d, what) => self.surprise(&d, &what),
             Cmd::PhotoMode => self.snap = true,
-            Cmd::Quit | Cmd::Box(..) => {}
+            Cmd::Quit | Cmd::Away | Cmd::Box(..) => {}
             // checks only, never on a real save
             Cmd::Dev(d) if std::env::var_os("LEVI_DATA").is_some() => self.dev(&d),
             Cmd::Dev(_) => {}

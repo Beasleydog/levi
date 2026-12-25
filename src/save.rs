@@ -204,6 +204,8 @@ pub enum Cmd {
     /// where his toy box is on screen (left, top, right, bottom) and whose window that is
     Box([i32; 4], u32),
     Quit,
+    /// he's in the window that asks about giving him away, so he can't be out here too
+    Away,
     /// checks only
     Dev(String),
 }

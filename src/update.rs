@@ -158,6 +158,11 @@ fn get(url: &str, most: u64, out: &mut dyn Write) -> Option<()> {
     Some(())
 }
 
+/// What to remove to be rid of him: the program, or on a Mac the whole app.
+pub fn home_of() -> Option<PathBuf> {
+    place().map(|p| p.0).or_else(|| std::env::current_exe().ok())
+}
+
 // ---- Windows: one file. A running program can't be written over, but it can be renamed
 #[cfg(windows)]
 fn place() -> Option<(PathBuf, PathBuf)> {
