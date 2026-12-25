@@ -134,6 +134,8 @@ pub struct Save {
     pub last_seen: u64,
     pub pos: Option<(f32, f32)>,
     pub parked: bool,
+    /// peeking up from under the bottom of the screen
+    pub peek: bool,
     pub best_course: Option<f32>,
     /// a line about what he's up to, for the House
     pub doing: String,
@@ -145,7 +147,7 @@ impl Default for Save {
             owned.insert(id.to_string(), n);
         }
         Save {
-            settings: Settings::default(), coins: 25, owned, out: vec![], wearing: [("collar".to_string(), 0)].into(), needs: Needs::default(), bond: 0.05, tricks: BTreeMap::new(), finds: BTreeSet::new(), stats: BTreeMap::new(), paid_milestones: BTreeSet::new(), fond: [("old_soccer_ball".to_string(), 1.0)].into(), day: String::new(), goals: vec![], today: BTreeMap::new(), played: 0, last_seen: 0, pos: None, parked: false, best_course: None, doing: String::new(),
+            settings: Settings::default(), coins: 25, owned, out: vec![], wearing: [("collar".to_string(), 0)].into(), needs: Needs::default(), bond: 0.05, tricks: BTreeMap::new(), finds: BTreeSet::new(), stats: BTreeMap::new(), paid_milestones: BTreeSet::new(), fond: [("old_soccer_ball".to_string(), 1.0)].into(), day: String::new(), goals: vec![], today: BTreeMap::new(), played: 0, last_seen: 0, pos: None, parked: false, peek: false, best_course: None, doing: String::new(),
         }
     }
 }
@@ -167,6 +169,7 @@ pub enum Cmd {
     Trick(String),
     Come,
     Place,
+    Peek,
     Bath,
     Course,
     Seek,

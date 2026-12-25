@@ -92,6 +92,13 @@ pub struct Levi {
     t: f32,
     pub held: bool,
     pub parked: bool,
+    /// down behind the bottom edge of the screen, with just his head over it (he's parked too)
+    pub peek: bool,
+    /// how far that edge has closed over him, 0..1
+    pub dip: f32,
+    /// ducking out of sight for a moment
+    duck: f32,
+    peek_dx: f32,
     pub perch: Option<Perch>,
     pub hiding: Option<Hiding>,
     pub mouth: Option<u32>,
@@ -157,7 +164,7 @@ fn yaw_to(from: Vec2, to: Vec2) -> f32 {
 
 impl Levi {
     pub fn new(at: Vec2) -> Levi {
-        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, perch: None, hiding: None, mouth: None, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0, grip: Grip::default(), approach: None, hide_at: at, bite_time: 0.0, jump_origin: 0.0 }
+        Levi { body: Body::new(at), todo: VecDeque::new(), t: 0.0, held: false, parked: false, peek: false, dip: 0.0, duck: 0.0, peek_dx: 0.0, perch: None, hiding: None, mouth: None, pet: 0.0, rub: 0.0, rub_dir: 0.0, pet_time: 0.0, asleep: false, wet: 0.0, ignore: 0.0, tug: 0.0, look: None, idle: 0.0, last_idea: "", voiced: None, next_noise: 0.0, puffed: 0.0, course: None, zed: 0.0, scratch: 0.0, from: at, hidden: false, zoom_at: at, scrub: 0.0, fall_from: 0.0, grip: Grip::default(), approach: None, hide_at: at, bite_time: 0.0, jump_origin: 0.0 }
     }
     pub fn head(&self) -> Vec3 {
         self.body.joint(b::HEAD) + Vec3::Y * 0.2
@@ -179,6 +186,11 @@ impl Game {
         let at = w.clamp(at, 0.4, TALL);
         let mut g = Game { w, l: Levi::new(at), s, snd: vec![], clock: (720.0, 6, 1), cursor_idle: 0.0, user_away: 0.0, want_photo: false, want_windows: false, windows: vec![], photo_in: 0.0, present_in: 0.0, no_photos: false, has_photos: false, dirty: false, bark_in: 0.0, think_wait: 0.0, snap: false, steal: None };
         g.l.parked = g.s.parked;
+        if g.s.peek {
+            (g.l.parked, g.l.peek, g.l.dip) = (true, true, 1.0);
+            g.l.body.pos = g.peek_spot(at.x);
+            g.l.body.replant();
+        }
         g.photo_in = g.s.settings.photo_minutes * 60.0 * 0.25;
         g.present_in = 60.0 * 14.0;
         for o in g.s.out.clone() {
@@ -195,6 +207,7 @@ impl Game {
         self.s.out = self.w.things.iter().filter(|t| !t.loose && !t.gone).map(|t| crate::save::Out { id: t.kind.id.into(), x: t.pos.x, z: t.pos.z }).collect();
         self.s.pos = Some((self.l.body.pos.x, self.l.body.pos.y));
         self.s.parked = self.l.parked;
+        self.s.peek = self.l.peek;
         self.s.doing = self.doing();
     }
 
@@ -208,6 +221,9 @@ impl Game {
         }
         if l.pet > 0.0 {
             return "Being petted".into();
+        }
+        if l.peek {
+            return "Peeking over the edge".into();
         }
         if l.parked {
             return "Sitting, like you asked".into();
@@ -258,6 +274,12 @@ impl Game {
     }
     fn plan(&mut self, d: impl IntoIterator<Item = Do>) {
         self.clear();
+        if self.l.peek || self.l.dip > 0.0 && self.l.body.pos.y > self.w.bottom(self.l.body.pos) + 0.1 {
+            // out he hops first
+            self.up();
+            let p = self.l.body.pos;
+            self.l.todo.push_back(Do::Leap(self.w.clamp(Vec2::new(p.x, self.w.bottom(p) - 0.3), 0.4, TALL), 0.45, 0.5));
+        }
         self.l.todo.extend(d);
     }
     fn letgo(&mut self) {
@@ -276,6 +298,7 @@ impl Game {
     }
     fn up(&mut self) {
         self.l.parked = false;
+        self.l.peek = false;
         self.l.perch = None;
     }
 
@@ -330,7 +353,84 @@ impl Game {
         self.w.clamp(c + d * off + Vec2::Y * 0.3, 0.4, TALL)
     }
 
+    /// The bottom of the screen he's peeking over, in pixels.
+    pub fn edge(&self) -> f32 {
+        self.w.screen_at(self.w.to_screen(Vec3::new(self.l.body.pos.x, 0.95, self.l.body.pos.y))).1.bottom as f32
+    }
+    /// Where he sits so that only his head and shoulders show.
+    fn peek_spot(&self, x: f32) -> Vec2 {
+        let r = self.w.screen_at(self.w.to_screen(Vec3::new(x, 0.95, self.l.body.pos.y))).1;
+        let (lo, hi) = (r.left as f32 / self.w.ppu + 0.26, r.right as f32 / self.w.ppu - 0.26);
+        Vec2::new(x.clamp(lo, hi.max(lo)), (r.bottom as f32 / self.w.ppu + 0.33) / cam().0)
+    }
+    /// Go and peek over the bottom of the screen, from wherever he is.
+    pub fn go_peek(&mut self) {
+        self.letgo();
+        self.clear();
+        self.l.perch = None;
+        (self.l.parked, self.l.peek, self.l.idle) = (true, true, 0.0);
+        self.peek_dx();
+        self.dirty = true;
+    }
+    fn peek_dx(&mut self) {
+        self.l.peek_dx = self.l.body.pos.x - self.w.cursor.x / self.w.ppu;
+    }
+    /// A click while he's peeking: down he goes, and up again.
+    pub fn boop(&mut self) {
+        if self.l.duck <= 0.0 {
+            self.l.duck = 1.0;
+            self.l.idle = 0.0;
+            self.l.asleep = false;
+            self.snd.push(Snd::Click);
+        }
+    }
+    /// Head and shoulders over the edge, watching you.
+    fn peep(&mut self, dt: f32) {
+        let held = self.l.held;
+        let to = self.peek_spot(if held { self.w.cursor.x / self.w.ppu + self.l.peek_dx } else { self.l.body.pos.x });
+        let was = self.l.duck;
+        self.l.duck = (was - dt / 1.1).max(0.0);
+        if was > 0.0 && self.l.duck == 0.0 {
+            let at = self.l.head();
+            self.w.hearts(at, 1);
+        }
+        if !held {
+            self.sit_tight(dt);
+        }
+        let l = &mut self.l;
+        let hide = (PI * l.duck).sin().powf(0.7) * 0.95 + if l.asleep { 0.10 } else { 0.0 };
+        let d = to + Vec2::Y * hide - l.body.pos;
+        // a walk down if he's far off, a quick slide if he's there
+        let far = d.y > 0.5 && l.duck <= 0.0 && !held;
+        l.body.vel = if held { (d * 14.0).clamp_length_max(14.0) } else { (d * 9.0).clamp_length_max(if far { RUN * 0.8 } else { 4.2 }) };
+        l.body.turn(if far { d.x.atan2(d.y) } else { 0.0 }, 7.0, dt);
+        if far {
+            l.set(rig::STAND);
+            l.idle = 0.0;
+        } else {
+            let t = l.body.target;
+            // sat up straight the whole time; only his face does anything
+            let mut p = Pose { head_p: t.head_p, head_y: t.head_y * 0.6, head_r: t.head_r, jaw: t.jaw, tongue: t.tongue, lid: t.lid, ..rig::SIT };
+            if l.asleep {
+                (p.lid, p.head_p, p.head_r, p.head_y) = (1.0, 0.25, 0.12, 0.0);
+            } else if held {
+                (p.head_p, p.head_r, p.lid, p.jaw, p.tongue) = (-0.05, (-d.x * 0.5).clamp(-0.35, 0.35), 0.05, 0.25, 0.4);
+            }
+            l.set(p);
+        }
+        if d.length() > 0.004 {
+            l.body.motion = 1.0;
+        }
+    }
+
     pub fn pick_up(&mut self) {
+        if self.l.peek {
+            // slide him along; pull him up to have him out
+            self.l.held = true;
+            (self.l.duck, self.l.idle, self.l.asleep) = (0.0, 0.0, false);
+            self.peek_dx();
+            return;
+        }
         self.letgo();
         self.clear();
         self.up();
@@ -341,8 +441,12 @@ impl Game {
     /// Let go of him. `ledge` is a window top under his paws, if there is one.
     pub fn put_down(&mut self, ledge: Option<(isize, f32, f32)>) {
         self.l.held = false;
+        self.l.body.paddle = 0.0;
+        if self.l.peek {
+            self.dirty = true;
+            return;
+        }
         let bd = &mut self.l.body;
-        bd.paddle = 0.0;
         if let Some((hwnd, left, top)) = ledge {
             let px = bd.pos.x * self.w.ppu;
             self.l.perch = Some(Perch { hwnd, dx: px - left });
@@ -458,6 +562,7 @@ impl Game {
             Cmd::Trick(id) => self.trick(&id),
             Cmd::Come => self.come(),
             Cmd::Place => self.place(),
+            Cmd::Peek => self.go_peek(),
             Cmd::Bath => self.bath(),
             Cmd::Course => self.course(),
             Cmd::Seek => {
@@ -787,6 +892,11 @@ impl Game {
         if let Some(c) = &mut self.l.course {
             *c += dt;
         }
+        let dip = self.l.dip;
+        self.l.dip = (dip + dt * if self.l.peek { 5.0 } else { -3.0 }).clamp(0.0, 1.0);
+        if self.l.dip != dip {
+            self.l.body.motion = 1.0;
+        }
         if self.l.held {
             self.carried(dt);
         } else if self.l.body.y > 0.0 && !matches!(self.l.todo.front(), Some(Do::Leap(..))) {
@@ -813,6 +923,8 @@ impl Game {
                         self.l.todo.pop_front();
                     }
                 }
+            } else if self.l.peek {
+                self.peep(dt);
             } else if self.l.parked {
                 self.sit_tight(dt);
             } else {
@@ -853,7 +965,7 @@ impl Game {
             self.snd.push(Snd::Paw(self.l.body.vel.length()));
         }
         self.l.puffed = if self.l.body.vel.length() > 2.2 { self.l.puffed + dt } else { (self.l.puffed - dt * 0.1).max(0.0) };
-        let solid = !self.l.held && !self.l.hidden && self.l.perch.is_none() && self.l.mouth.is_none() && !matches!(self.l.todo.front(), Some(Do::Fetch(..) | Do::Take(_) | Do::Eat(..)));
+        let solid = !self.l.held && !self.l.peek && !self.l.hidden && self.l.perch.is_none() && self.l.mouth.is_none() && !matches!(self.l.todo.front(), Some(Do::Fetch(..) | Do::Take(_) | Do::Eat(..)));
         let (pos, y, yaw) = (self.l.body.pos, self.l.body.y, self.l.body.yaw);
         self.w.step(dt, pos, y, yaw, solid);
         // Apply the mouth constraint after physics, including on a rope bead.
@@ -978,7 +1090,7 @@ impl Game {
 
     /// Is this pixel on him? Measured against his actual body, not a box.
     pub fn on_him(&self, px: Vec2) -> bool {
-        if self.l.hidden {
+        if self.l.hidden || self.l.peek && px.y > self.edge() {
             return false;
         }
         if let Some(h) = self.l.hiding {
@@ -1035,7 +1147,7 @@ impl Game {
         let c = self.w.to_floor(self.w.cursor);
         let lean = (c.x - l.body.pos.x).signum() * 0.18;
         // keep it up and he rolls over for a belly rub
-        let pose = if l.pet_time > 4.5 && l.perch.is_none() {
+        let pose = if l.pet_time > 4.5 && l.perch.is_none() && !l.peek {
             rig::BACK
         } else if l.parked || l.pet_time > 1.4 {
             Pose { lid: 0.75, wag: 0.8, wag_hz: 3.0, head_r: lean, head_p: -0.22, ear: -0.08, ..rig::SIT }
@@ -1066,6 +1178,37 @@ impl Game {
     }
 
     fn carried(&mut self, dt: f32) {
+        // right down at the bottom he slips behind the edge; pull him well up and he's out again
+        let px = self.w.cursor;
+        let (all, r) = self.w.screen_at(px);
+        let up = (r.bottom as f32 - px.y) / self.w.ppu;
+        if self.l.peek && up > 0.78 {
+            (self.l.peek, self.l.parked) = (false, false);
+            self.snd.push(Snd::Whine);
+        } else if !self.l.peek && up < 0.32 {
+            // not if there's another screen down there to go to
+            let below = Vec2::new(px.x, all.bottom as f32 + 20.0);
+            let next = self.w.screen_at(below).0;
+            if !(below.y >= next.top as f32 && below.y < next.bottom as f32 && below.x >= next.left as f32 && below.x < next.right as f32) {
+                (self.l.peek, self.l.parked, self.l.idle) = (true, true, 0.0);
+                self.peek_dx();
+                self.snd.push(Snd::Click);
+            }
+        }
+        if self.l.peek {
+            // under your hand, give or take where you took hold of him
+            if self.l.peek_dx.abs() > 0.1 {
+                self.l.peek_dx *= (-dt * 7.0).exp();
+            }
+            let bd = &mut self.l.body;
+            bd.paddle = 0.0;
+            bd.vy = 0.0;
+            bd.y *= (-dt * 16.0).exp();
+            if bd.y < 0.01 {
+                bd.y = 0.0;
+            }
+            return self.peep(dt);
+        }
         let (s, c) = cam();
         let v = self.w.cursor_v / self.w.ppu;
         let bd = &mut self.l.body;
@@ -1160,7 +1303,14 @@ impl Game {
             (self.cursor_idle < 2.5).then(|| (self.w.to_floor(self.w.cursor), 0.3)).filter(|(c, _)| c.distance(l.body.pos) < 6.0)
         });
         let (mut hy, mut hp) = (0.0, 0.0);
-        if let Some((p, h)) = at {
+        if l.peek {
+            // he's looking out at you, so it's where it is on the screen that counts
+            if let Some((p, h)) = at {
+                let d = (self.w.to_screen(Vec3::new(p.x, h, p.y)) - self.w.to_screen(l.body.joint(b::HEAD))) / self.w.ppu;
+                hy = (d.x * 0.35).clamp(-0.9, 0.9);
+                hp = (d.y * 0.16).clamp(-0.55, 0.2);
+            }
+        } else if let Some((p, h)) = at {
             let d = p - l.body.pos;
             let far = d.length().max(0.35);
             hy = wrap(d.x.atan2(d.y) - l.body.yaw);
@@ -2669,10 +2819,59 @@ mod tests {
         assert!(g.s.coins > Save::default().coins);
     }
     #[test]
+    fn he_peeks_over_the_bottom_edge_and_comes_back_out() {
+        let mut g = game();
+        let head = |g: &Game| g.w.to_screen(g.l.body.joint(b::HEAD));
+        let paws = |g: &Game| g.w.to_screen(g.l.body.joint(b::LEG[0] + 2)).y;
+        g.pick_up();
+        g.w.cursor = Vec2::new(1500.0, 1020.0);
+        run(&mut g, 1.2);
+        assert!(g.l.peek, "he shows you before you let go");
+        g.put_down(None);
+        run(&mut g, 90.0);
+        assert!(g.l.peek && head(&g).y < 1032.0 - 15.0 && head(&g).y > 1032.0 - 75.0 && paws(&g) > 1040.0, "{} {}", head(&g), paws(&g));
+        assert!((head(&g).x - 1500.0).abs() < 40.0 && g.on_him(head(&g)) && !g.on_him(Vec2::new(1500.0, 1040.0)), "{} {} {}", head(&g), g.on_him(head(&g)), g.edge());
+        // along the edge, past the end, and he's still peeking
+        g.w.cursor = head(&g);
+        g.pick_up();
+        for x in [900.0, 300.0, -50.0, 640.0] {
+            g.w.cursor = Vec2::new(x, 1000.0);
+            run(&mut g, 1.0);
+            assert!(g.l.peek && (head(&g).x - x.max(39.0)).abs() < 40.0, "{x} {}", head(&g));
+        }
+        g.put_down(None);
+        // a boop ducks him out of sight and he comes back
+        g.boop();
+        run(&mut g, 0.55);
+        assert!(head(&g).y > 1032.0, "ducks {}", head(&g));
+        run(&mut g, 2.0);
+        assert!(head(&g).y < 1020.0);
+        // saved and opened again, he's in the same place
+        g.note();
+        let again = Game::new(g.s.clone(), 3, g.w.screens.clone(), 150.0);
+        assert!(again.l.peek && again.l.body.pos.distance(g.l.body.pos) < 0.05);
+        // and out he comes
+        g.w.cursor = head(&g);
+        g.pick_up();
+        g.w.cursor = Vec2::new(700.0, 500.0);
+        run(&mut g, 1.0);
+        assert!(!g.l.peek && !g.l.parked);
+        g.put_down(None);
+        run(&mut g, 2.0);
+        assert!(!g.l.peek && paws(&g) < 1032.0 && g.l.dip == 0.0);
+        // asked to by the menu, and called away again
+        g.command(Cmd::Peek);
+        run(&mut g, 4.0);
+        assert!(g.l.peek && paws(&g) > 1040.0 && head(&g).y < 1020.0);
+        g.command(Cmd::Come);
+        run(&mut g, 2.0);
+        assert!(!g.l.peek && paws(&g) < 1040.0, "{}", paws(&g));
+    }
+    #[test]
     fn dropping_him_at_the_bottom_parks_him() {
         let mut g = game();
         g.pick_up();
-        g.w.cursor = Vec2::new(1500.0, 1000.0);
+        g.w.cursor = Vec2::new(1500.0, 950.0);
         run(&mut g, 1.0);
         g.put_down(None);
         run(&mut g, 2.0);

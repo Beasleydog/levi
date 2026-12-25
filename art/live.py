@@ -26,7 +26,7 @@ try:
     dev('mouse levi 0 0 0'); time.sleep(.3)   # hover
     dev('mouse levi 0 0 1'); time.sleep(.2); dev('mouse 1400 420 0.7 1'); time.sleep(.6); shot('drag',1400*W/1920,470*H/1080); time.sleep(.4)
     dev('mouse 1400 420 0 0'); time.sleep(.6); a=xy(); ok('drag him somewhere',abs(a[0]-1400*W/1920)<220*K,a)
-    dev('mouse levi 0 0 0'); time.sleep(.2); dev('mouse levi 0 0 1'); time.sleep(.2); dev('mouse 700 1010 0.7 1'); time.sleep(1); dev('mouse 700 1010 0 0'); time.sleep(1.2)
+    dev('mouse levi 0 0 0'); time.sleep(.2); dev('mouse levi 0 0 1'); time.sleep(.2); dev('mouse 700 935 0.7 1'); time.sleep(1); dev('mouse 700 935 0 0'); time.sleep(1.2)
     s=st(); ok('dropped at the bottom he parks',s['parked'],xy(s)); shot('park',*xy(s))
     dev('mouse levi 0 0 0'); time.sleep(.2); dev('mouse levi 0 0 1'); time.sleep(.08); dev('mouse levi 0 0 0'); time.sleep(.6); ok('a click gets him up',not st()['parked'])
     send({'TakeOut':['tennis_ball',False]}); time.sleep(2.2)

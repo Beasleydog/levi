@@ -287,7 +287,10 @@ impl App {
             self.greet = Some(8.0);
         }
         let l = &self.g.l;
-        let at = self.g.w.to_screen(Vec3::new(l.body.pos.x, 0.3, l.body.pos.y));
+        let mut at = self.g.w.to_screen(Vec3::new(l.body.pos.x, 0.3, l.body.pos.y));
+        if l.peek {
+            at.y = self.g.edge() - 4.0;
+        }
         let here = |r: RECT| at.x > r.left as f32 && at.x < r.right as f32 && at.y > r.top as f32 && at.y < r.bottom as f32 + 40.0;
         let gone = self.hide_until.is_some_and(|t| Instant::now() < t) || (self.g.s.settings.hide_fullscreen && win::fullscreen().is_some_and(here)) || win::locked();
         if gone != self.veiled {
@@ -538,6 +541,7 @@ impl App {
                 let top = self.g.w.screen_at(feet).1.top as f32 + ppu * 1.12;
                 self.g.put_down(ledge(feet.x, feet.y, ppu * 0.42).filter(|l| l.2 > top));
             }
+            On::Levi if self.g.l.peek => self.g.boop(),
             On::Levi => self.g.click(),
             On::Thing(id) if was && self.boxed(id) => {
                 self.g.stow(id);
@@ -653,8 +657,11 @@ impl App {
                     add(0, "");
                 }
                 let parked = self.g.l.parked;
-                add(1, if parked { "OK, up you get" } else { "Sit and stay" });
+                add(1, if self.g.l.peek { "OK, out you come" } else if parked { "OK, up you get" } else { "Sit and stay" });
                 add(2, "Come here");
+                if !self.g.l.peek {
+                    add(4, "Peek over the bottom edge");
+                }
                 add(3, if cfg!(windows) { "Go to your spot\tCtrl+Alt+L" } else { "Go to your spot\tControl+Option+L" });
                 add(0, "");
                 let food: Vec<_> = catalog::of(Cat::Food).enumerate().filter(|(_, i)| self.g.s.has(i.id) > 0).collect();
@@ -725,6 +732,7 @@ impl App {
             }
             (1, _) => self.g.click(),
             (2, _) => self.g.come(),
+            (4, _) => self.g.go_peek(),
             (3, _) => {
                 if !self.g.l.parked {
                     self.g.place()
@@ -775,7 +783,7 @@ impl App {
         let l = &mut self.g.l;
         if l.perch.is_none() && !l.held && !l.hidden {
             l.body.pos = self.g.w.clamp(l.body.pos, 0.4, 1.0);
-            if l.parked {
+            if l.parked && !l.peek {
                 l.body.pos.y = l.body.pos.y.min(self.g.w.bottom(l.body.pos));
             }
             l.body.replant();
@@ -886,7 +894,7 @@ impl App {
             // one soft shadow, smaller ones under each paw
             let mid = (bd.joint(b::ROOT) + bd.joint(b::CHEST)) * 0.5;
             let along = Vec3::new(bd.dir().x, 0.0, bd.dir().y) * 0.13;
-            if self.g.l.perch.is_none() {
+            if self.g.l.perch.is_none() && !self.g.l.peek {
                 self.g.w.shadow(Vec3::new(mid.x, bd.y, mid.z) + along, 0.26, 0.26, &mut s);
                 self.g.w.shadow(Vec3::new(mid.x, bd.y, mid.z) - along, 0.26, 0.26, &mut s);
             }
@@ -897,6 +905,10 @@ impl App {
             for t in self.g.w.things.iter().filter(|t| t.merged) {
                 self.g.w.thing_scene(t, &mut s);
                 rect = union(rect, self.g.w.thing_rect(t));
+            }
+            // nothing below the edge he's peeking over
+            if self.g.l.dip > 0.0 {
+                rect.bottom = rect.bottom.min((self.g.edge() + (1.0 - self.g.l.dip) * 1.3 * ppu) as i32).max(rect.top + 2);
             }
             let shells = if ppu > 220.0 { 18 } else { 14 };
             levi_draws(bd, &worn, shells, self.g.l.wet, &mut s);

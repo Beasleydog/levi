@@ -530,7 +530,7 @@ impl House {
                 ui.label(bold("Do something together", 16.0));
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    for (name, c) in [("Come here", Cmd::Come), ("Hide and seek", Cmd::Seek), ("Agility course", Cmd::Course), ("Bath time", Cmd::Bath), ("Take his picture", Cmd::PhotoMode), ("Go to your spot", Cmd::Place)] {
+                    for (name, c) in [("Come here", Cmd::Come), ("Hide and seek", Cmd::Seek), ("Agility course", Cmd::Course), ("Bath time", Cmd::Bath), ("Take his picture", Cmd::PhotoMode), ("Go to your spot", Cmd::Place), ("Peek over the edge", Cmd::Peek)] {
                         if ui.button(name).clicked() {
                             self.ask(c);
                         }

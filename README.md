@@ -6,7 +6,8 @@ A small black dog who lives on your Windows or Mac desktop. One file, no install
 
 - Windows: run `Levi.exe`. Mac: open `Levi.dmg` and drag him into Applications. He walks on, and a paw appears by the clock.
 - Click the paw for Levi's House: tricks, toy box, closet, shop, album and settings. Right-click him, or the paw, for the quick menu. On a Mac the paw always opens the menu, with the House in it.
-- Click to pet him, drag to carry him. Set him down at the bottom of the screen to park him, or on top of a window to perch him there.
+- Click to pet him, drag to carry him. Set him down near the bottom of the screen to park him, or on top of a window to perch him there.
+- Drag him right down past the bottom edge and he peeks over it, just his head and shoulders. Slide him along, click to make him duck, and pull him up to have him back out.
 - Pull toys and treats straight out of the Toy box onto your desktop, and drop them back in when you're done. A click does it too.
 - Pick up a toy and flick it. Long throws pay more. Coins are pretend and can't be bought.
 - Ctrl+Alt+L (Control+Option+L on a Mac) sends him to a corner to sit; again lets him go.
