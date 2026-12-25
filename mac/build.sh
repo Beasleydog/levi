@@ -15,9 +15,9 @@ else
   cargo build --release --target x86_64-apple-darwin
   lipo -create -output "$A/Contents/MacOS/Levi" target/aarch64-apple-darwin/release/Levi target/x86_64-apple-darwin/release/Levi
 fi
-for s in 16 32 128 256; do
-  sips -z $s $s assets/logo.png --out dist/levi.iconset/icon_${s}x$s.png >/dev/null
-  sips -z $((s*2)) $((s*2)) assets/logo.png --out dist/levi.iconset/icon_${s}x$s@2x.png >/dev/null
+for s in 16 32 128 256 512; do
+  sips -z $s $s mac/icon.png --out dist/levi.iconset/icon_${s}x$s.png >/dev/null
+  sips -z $((s*2)) $((s*2)) mac/icon.png --out dist/levi.iconset/icon_${s}x$s@2x.png >/dev/null
 done
 iconutil -c icns -o "$A/Contents/Resources/Levi.icns" dist/levi.iconset
 rm -r dist/levi.iconset

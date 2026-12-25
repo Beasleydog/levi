@@ -1,17 +1,19 @@
 # Levi
 
-A small black dog who lives on your Windows desktop. One file, no installer, no account, nothing sent anywhere.
+A small black dog who lives on your Windows or Mac desktop. One file, no installer, no account, nothing sent anywhere.
 
 ## Using him
 
-- Run `Levi.exe`. He walks on, and a paw appears by the clock.
-- Click the paw for Levi's House: shop, toy box, closet, tricks, album and settings. Right-click him, or the paw, for the quick menu.
+- Windows: run `Levi.exe`. Mac: open `Levi.dmg` and drag him into Applications. He walks on, and a paw appears by the clock.
+- Click the paw for Levi's House: shop, toy box, closet, tricks, album and settings. Right-click him, or the paw, for the quick menu. On a Mac the paw always opens the menu, with the House in it.
 - Click to pet him, drag to carry him. Set him down at the bottom of the screen to park him, or on top of a window to perch him there.
 - Pick up a toy and flick it. Long throws pay more. Coins are pretend and can't be bought.
-- Ctrl+Alt+L sends him to a corner to sit; again lets him go.
+- Ctrl+Alt+L (Control+Option+L on a Mac) sends him to a corner to sit; again lets him go.
 - He hides by himself while something is full screen.
 
-His save lives in `%APPDATA%\LeviScreen`.
+His save lives in `%APPDATA%\LeviScreen`, or `~/Library/Application Support/LeviScreen` on a Mac.
+
+The Mac app isn't signed, so the first time macOS refuses to open it. Go to System Settings > Privacy & Security, scroll down, and choose Open Anyway.
 
 ## Building
 
@@ -19,6 +21,13 @@ Needs Rust on Windows 10 or 11.
 
     cargo build --release        target\release\Levi.exe, the one to share
     cargo test --profile fast    movement, physics, coins, sounds, album
+
+On a Mac, `sh mac/build.sh` makes `dist/Levi.dmg` for both kinds of Mac. There's no Mac here, so GitHub's
+do it: push to the `mac-test` branch for a quick build plus live checks, or `mac-release` for the one to share,
+then look on the `mac-results` branch.
+
+    git push origin main:mac-test
+    git fetch origin mac-results
 
 ## His album
 
@@ -35,7 +44,8 @@ Anyone who has the app can see the photos in it.
 
 | | |
 |---|---|
-| `src\app.rs`, `win.rs`, `render.rs` | the see-through overlay, mouse, drawing |
+| `src\app.rs`, `render.rs` | the loop, the mouse, what gets drawn |
+| `src\win\`, `src\mac\` | everything that differs: overlay windows, menus, graphics, sound, photos. The two shaders are the same maths, so change both |
 | `src\brain.rs`, `world.rs` | what he decides to do; toys and physics |
 | `src\house.rs`, `save.rs`, `catalog.rs` | the House, coins and goals, everything in the shop |
 | `art\levi.py`, `toys.py` | the models, built with Blender: `sh art/run.sh art/levi.py` |
