@@ -13,12 +13,13 @@ def start(n):
     for s,t in (('art/out/run/photos','art/out/run/photos'),('assets','assets')): shutil.copytree(s,d+'/'+t)
     for t in ('art/out/run/Levi_test.exe','target/fast/Levi.exe'): shutil.copy('target/fast/Levi.exe',d+'/'+t)
     if n=='hide' and os.path.exists('art/out/run/card/save.json'): shutil.copy('art/out/run/card/save.json',d+'/art/out/run/card')
+    if n=='update': [shutil.copytree(t,d+'/'+t,ignore=shutil.ignore_patterns('node_modules')) for t in ('server','site')]
     desk='levi_'+n; h=u.CreateDesktopW(desk,None,None,0,0x10000000,None); assert h,C.get_last_error()
     s=SI(cb=C.sizeof(SI),desk='winsta0\\'+desk,flags=0x101,show=0); p=PI(); log=d+'/log.txt'
     cmd=C.create_unicode_buffer(f'cmd /c ""{sys.executable}" art/{n}.py {" ".join(args)} > "{log}" 2>&1"'.replace('/','\\') if 0 else f'cmd /c ""{sys.executable}" art/{n}.py {" ".join(args)} > "{os.path.normpath(log)}" 2>&1"')
     if not k.CreateProcessW(None,cmd,None,None,False,0x08000000,None,os.path.normpath(d),C.byref(s),C.byref(p)): raise C.WinError(C.get_last_error())
     return n,p,h,log,time.time()
-os.environ.update(LEVI_QUIET='1',LEVI_LINK='ws://localhost:1/ws',PYTHONUTF8='1',PYTHONUNBUFFERED='1'); todo=sys.argv[1:]; on=[]; bad=0
+os.environ.update(LEVI_QUIET='1',PYTHONUTF8='1',PYTHONUNBUFFERED='1'); todo=sys.argv[1:]; on=[]; bad=0
 while todo or on:
     while todo and len(on)<int(os.environ.get('AT','3')): on.append(start(todo.pop(0)))
     time.sleep(.3)

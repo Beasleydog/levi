@@ -4,7 +4,6 @@ mod body;
 mod brain;
 mod hair;
 mod house;
-mod link;
 mod photos;
 mod sound;
 mod card;

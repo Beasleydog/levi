@@ -1,6 +1,6 @@
 # python art/pages.py : clicks through Levi's House in a window off the screen, never touching the real mouse
 import subprocess,json,time,os,ctypes as C,ctypes.wintypes as W
-u=C.windll.user32; u.SetProcessDPIAware(); D=os.path.abspath('art/out/run'); L=D+'/Levi_test.exe'; env=dict(os.environ,LEVI_DATA=D,LEVI_LINK='ws://localhost:1/ws',LEVI_PHOTOS=D+'/photos')
+u=C.windll.user32; u.SetProcessDPIAware(); D=os.path.abspath('art/out/run'); L=D+'/Levi_test.exe'; env=dict(os.environ,LEVI_DATA=D,LEVI_PHOTOS=D+'/photos')
 own={'old_soccer_ball':1,'tennis_ball':1,'collar':1,'kibble':3,'biscuit':5,'stick':1,'rope':1,'plush_duck':1,'frisbee':1,'bed':1,'bandana':1,'cheese':2,'santa_hat':1}
 d=json.load(open(D+'/save.json')); d.update(owned=own,out=[],coins=140,parked=False); d['needs']['food']=.2; d['settings'].update(size=150.0,calm=False); d['wearing']={'collar':0,'santa_hat':1}; json.dump(d,open(D+'/save.json','w'))
 send=lambda c: subprocess.run([L,'--send',json.dumps(c)],env=env); dev=lambda s: send({'Dev':s})

@@ -762,7 +762,6 @@ impl Game {
                 }
             }
             Cmd::Stray(id) => self.stray(&id),
-            Cmd::Surprise(d, what) => self.surprise(&d, &what),
             Cmd::PhotoMode => self.snap = true,
             Cmd::Quit | Cmd::Show | Cmd::Away | Cmd::Box(..) => {}
             // checks only, never on a real save
@@ -1204,36 +1203,6 @@ impl Game {
         self.happenings();
     }
 
-    /// From the site, to everybody. Your own settings still have the last word.
-    pub fn surprise(&mut self, d: &str, what: &str) {
-        let st = &self.s.settings;
-        if st.calm || self.quiet_now() || self.l.hidden {
-            return;
-        }
-        if d == "animal" {
-            if st.wild && self.w.wild.iter().filter(|c| c.alive()).count() < 3 {
-                self.stray(what);
-            }
-            return;
-        }
-        if self.l.parked || self.l.held || self.l.peek || self.l.prey.is_some() {
-            return;
-        }
-        let id = match d {
-            "photo" if st.photos => return self.command(Cmd::PhotoNow),
-            // already here and waiting off the side
-            "image" if st.photos => "photo",
-            "come" => return self.come(),
-            "zoom" => "zoom",
-            "bark" => "bark",
-            "nap" => "nap",
-            "roll" => "roll",
-            _ => return,
-        };
-        self.up();
-        self.clear();
-        self.idea(id);
-    }
     /// Something for him to chase comes in from the side.
     pub fn stray(&mut self, id: &str) {
         let kind = wild::get(id).unwrap_or_else(|| {

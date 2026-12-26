@@ -14,7 +14,6 @@ const FILE: &str = if cfg!(windows) { "Levi.exe" } else { "Levi.tar.gz" };
 const MOST: u64 = 200 << 20;
 
 static ON: AtomicBool = AtomicBool::new(false);
-static LOOK: AtomicBool = AtomicBool::new(false);
 /// a new one's downloaded and checked, ready to swap in
 static WAITING: AtomicU32 = AtomicU32::new(0);
 static PARCEL: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -34,11 +33,6 @@ pub fn fresh() -> bool {
 pub fn waiting() -> bool {
     WAITING.load(Relaxed) > 0 && ON.load(Relaxed)
 }
-/// The site says there's a new one.
-pub fn look() {
-    LOOK.store(true, Relaxed);
-}
-
 /// Follow the setting, and start looking the first time it's on.
 pub fn want(on: bool) {
     ON.store(on, Relaxed);
@@ -52,12 +46,8 @@ pub fn want(on: bool) {
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 left -= 1;
-                if LOOK.swap(false, Relaxed) {
-                    // everybody hears at once, so they don't all ask at once
-                    left = left.min(if quick { 1 } else { 5 + (std::process::id() / 4 % 240) as i32 });
-                }
                 if left <= 0 {
-                    left = 6 * 3600;
+                    left = if quick { 3 } else { 6 * 3600 };
                     if ON.load(Relaxed) && WAITING.load(Relaxed) == 0 {
                         fetch();
                     }
@@ -109,11 +99,6 @@ impl Write for Hashed {
     }
 }
 
-/// Something small from the site, by its path.
-pub fn small(path: &str, most: u64) -> Option<Vec<u8>> {
-    let mut v = vec![];
-    get(&format!("{}{path}", home()), most, &mut v).map(|_| v)
-}
 /// A plain GET: no redirects, and never more than it said.
 fn get(url: &str, most: u64, out: &mut dyn Write) -> Option<()> {
     trait Pipe: Read + Write {}

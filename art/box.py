@@ -1,6 +1,6 @@
 # python art/box.py : drags things between Levi's toy box and the desktop with a pretend mouse, and checks each trip
 import subprocess,json,time,os,math,ctypes as C,ctypes.wintypes as W
-u=C.windll.user32; u.SetProcessDPIAware(); D=os.path.abspath('art/out/run'); L=D+'/Levi_test.exe'; env=dict(os.environ,LEVI_DATA=D,LEVI_LINK='ws://localhost:1/ws')
+u=C.windll.user32; u.SetProcessDPIAware(); D=os.path.abspath('art/out/run'); L=D+'/Levi_test.exe'; env=dict(os.environ,LEVI_DATA=D)
 own={'old_soccer_ball':1,'tennis_ball':1,'collar':1,'kibble':3,'biscuit':5,'stick':1,'rope':1,'plush_duck':1,'frisbee':1,'bed':1,'bandana':1,'cheese':2,'santa_hat':1}
 d=json.load(open(D+'/save.json')); d.update(owned=own,out=[],coins=140,parked=False); d['needs']['food']=.2; d['settings']['size']=150.0; d['wearing']={'collar':0,'santa_hat':1}; json.dump(d,open(D+'/save.json','w'))
 def send(c): subprocess.run([L,'--send',json.dumps(c)],env=env)

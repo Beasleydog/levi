@@ -2,7 +2,7 @@
 import subprocess,json,time,os,math,shutil,sys
 D=os.path.abspath('art/out/run/card'); L=os.path.abspath(os.environ.get('LEVI_EXE','target/fast/Levi.exe'))
 shutil.rmtree(D,ignore_errors=True); os.makedirs(D)
-env=dict(os.environ,LEVI_DATA=D,LEVI_LINK='ws://localhost:1/ws')
+env=dict(os.environ,LEVI_DATA=D)
 bad=0
 def ok(n,c,i=''):
     global bad; bad+=not c; print('ok   ' if c else 'FAIL ',n,i)

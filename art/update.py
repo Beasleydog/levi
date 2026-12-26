@@ -3,7 +3,7 @@ import subprocess,json,time,os,shutil,http.client,hashlib,sys
 WIN=os.name=='nt'; R=os.path.abspath('art/out/upd'); D=R+'/server'; P=3298; shutil.rmtree(R,ignore_errors=True); os.makedirs(D+'/files'); os.makedirs(R+'/data'); os.makedirs(R+'/his place')
 exec(open('server/note.py').read())
 se=dict(os.environ,PORT=str(P),DATA=D,LOCAL='1',FILES=D+'/files',TEST_KEYS=D+'/keys.json')
-env=dict(os.environ,LEVI_DATA=R+'/data',LEVI_HOME=f'http://127.0.0.1:{P}',LEVI_LINK=f'ws://127.0.0.1:{P}/ws',LEVI_BUILD='5')
+env=dict(os.environ,LEVI_DATA=R+'/data',LEVI_HOME=f'http://127.0.0.1:{P}',LEVI_BUILD='5')
 ok=lambda n,c,i='':print('ok   ' if c else 'FAIL ',n,i,flush=True)
 if WIN:
     L=R+'/his place/Levi (1).exe'; shutil.copy('target/fast/Levi.exe',L); new=open(L,'rb').read()+b'newer'; mine='Levi.exe'; at=L
@@ -19,12 +19,12 @@ def publish(n,body):
     parts={'Levi.exe':b'MZ','Levi.dmg':b'x','Levi.tar.gz':b'x',mine:body}
     for k,b in parts.items(): assert req('PUT','/release/'+k,b,{'Authorization':'Bearer '+note(n)})[0]==200
     return json.loads(req('POST','/release/go',json.dumps({k:hashlib.sha256(b).hexdigest() for k,b in parts.items()}),{'Authorization':'Bearer '+note(n)})[1])
-s=subprocess.Popen(['node','server/server.js'],env=se,stdout=subprocess.DEVNULL); time.sleep(1.2)
+s=subprocess.Popen(['node','server/server.js'],env=se,stdout=open(R+'/server.txt','w'),stderr=subprocess.STDOUT); time.sleep(1.2)
 p=subprocess.Popen([L],env=env,stderr=open(R+'/log.txt','w')); time.sleep(5)
 try:
     ok('starts',p.poll() is None); ok('nothing new, nothing done',not is_new()); send({'Buy':'x'}); send({'Dev':'coins 777'}); time.sleep(.3)
     # something broken on the way must never go in
-    r=publish(6,b'rubbish'); ok('told him straight away',r.get('told')==1,r); time.sleep(6); ok('won\'t take rubbish',p.poll() is None and not is_new() and not [f for f in os.listdir(R+'/his place') if f.endswith('.new')])
+    publish(6,b'rubbish'); time.sleep(8); ok('won\'t take rubbish',p.poll() is None and not is_new() and not [f for f in os.listdir(R+'/his place') if f.endswith('.new')])
     t=time.time(); publish(7,new)
     while time.time()-t<30 and p.poll() is None: time.sleep(.2)
     ok('the old one leaves',p.poll()==0,f'{time.time()-t:.1f}s'); time.sleep(4); ok('the new one is in its place',is_new()); ok('and running',send('Come'))

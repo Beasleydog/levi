@@ -1,6 +1,6 @@
 # python art/hide.py : hiding and every way back, plus the photo's buttons
 import subprocess,json,time,os,ctypes as C
-u=C.windll.user32; D=os.path.abspath('art/out/run/card'); L=os.path.abspath('art/out/run/Levi_test.exe'); env=dict(os.environ,LEVI_DATA=D,LEVI_LINK='ws://localhost:1/ws',LEVI_PHOTOS=os.path.abspath('art/out/run/photos'))
+u=C.windll.user32; D=os.path.abspath('art/out/run/card'); L=os.path.abspath('art/out/run/Levi_test.exe'); env=dict(os.environ,LEVI_DATA=D,LEVI_PHOTOS=os.path.abspath('art/out/run/photos'))
 send=lambda c: subprocess.run([L,'--send',json.dumps(c)],env=env); dev=lambda s: send({'Dev':s})
 import psutil
 ok=lambda n,c,i='':print('ok   ' if c else 'FAIL ',n,i,flush=True)

@@ -202,8 +202,6 @@ pub enum Cmd {
     PhotoNow,
     /// an animal wanders in: which one, or anything
     Stray(String),
-    /// sent from the site to everybody: see link.rs
-    Surprise(String, String),
     PhotoMode,
     /// back from hiding
     Show,

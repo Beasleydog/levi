@@ -73,9 +73,6 @@ struct App {
     fluff: Option<usize>,
     photo_rx: Option<Receiver<Option<(photos::Src, photos::Picture)>>>,
     recent: Vec<photos::Src>,
-    /// a picture that came down the line, on its way or here
-    sent_rx: Option<Receiver<photos::Picture>>,
-    sent: Option<(Instant, photos::Picture)>,
     saved: Instant,
     checked: Instant,
     raised: (Option<isize>, u32),
@@ -202,9 +199,8 @@ impl App {
         let away = if g.s.last_seen == 0 { 24.0 } else { now_unix().saturating_sub(g.s.last_seen) as f32 / 3600.0 };
         wins.tray(true, "Levi. Click to open his house");
         let past = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
-        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, hide_soon: None, card: None, card_sprite: None, words: None, words_at: Vec2::ZERO, ring: None, veiled: false, clipped: false, fluff: None, photo_rx: None, sent_rx: None, sent: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], swap_from: None, perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
+        let mut a = App { wins, r, stage, g, snd: Player::new(), levi: None, levi_rect: RECT::default(), order: vec![], over: None, down: None, dragging: false, menu_on: None, hide_until: None, hide_soon: None, card: None, card_sprite: None, words: None, words_at: Vec2::ZERO, ring: None, veiled: false, clipped: false, fluff: None, photo_rx: None, recent: vec![], saved: Instant::now(), checked: past, raised: (None, 0), greet: Some(away), merged: vec![], scene: Scene::default(), skin: vec![], swap_from: None, perch_boost: past, last_set: None, toybox: None, over_box: (false, past), combed: past };
         a.comb();
-        crate::link::want(true);
         crate::update::want(a.g.s.settings.updates);
         if crate::update::build() > 0 && std::env::var_os("LEVI_DATA").is_none() {
             win::listed(true);
@@ -435,32 +431,6 @@ impl App {
 
     /// Fetching photos and window positions when he asks for them.
     fn errands(&mut self) {
-        if let Some(rx) = &self.sent_rx {
-            match rx.try_recv() {
-                Ok(p) => {
-                    self.sent_rx = None;
-                    self.sent = Some((Instant::now(), p));
-                    if !self.veiled && self.hide_until.is_none() {
-                        self.g.surprise("image", "");
-                    }
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                _ => self.sent_rx = None,
-            }
-        }
-        // if he couldn't go and get it, it's old news
-        if self.sent.as_ref().is_some_and(|s| s.0.elapsed() > Duration::from_secs(60)) {
-            self.sent = None;
-        }
-        if self.g.want_photo && self.photo_rx.is_none() {
-            if let Some((_, i)) = self.sent.take() {
-                self.g.want_photo = false;
-                match self.r.add_texture(i.w, i.h, &i.rgba) {
-                    Some(t) => self.g.add_photo(photos::Src::Sent, t, Vec2::new(i.w as f32, i.h as f32)),
-                    None => self.g.cancel_photo(),
-                }
-            }
-        }
         if std::mem::take(&mut self.g.want_photo) && self.photo_rx.is_none() {
             let mut all = photos::list();
             if all.len() > 14 {
@@ -858,25 +828,6 @@ impl App {
             // checks only: hide without waiting for a full screen window
             Ev::Cmd(Cmd::Dev(d)) if d == "menu" && std::env::var_os("LEVI_DATA").is_some() => win::start_menu(true),
             Ev::Cmd(Cmd::Dev(d)) if d == "hide" && std::env::var_os("LEVI_DATA").is_some() => self.hide_until = Some(Instant::now() + Duration::from_secs(12)),
-            Ev::Cmd(Cmd::Surprise(d, what)) => {
-                // never pops up over a film, or when he's been sent away
-                if !self.veiled && self.hide_until.is_none() {
-                    if d == "image" {
-                        // fetched before he sets off, so he's never left waiting
-                        let (tx, rx) = channel();
-                        self.sent_rx = Some(rx);
-                        std::thread::spawn(move || {
-                            // not everybody in the same instant
-                            std::thread::sleep(Duration::from_millis(std::process::id() as u64 / 4 % 1500));
-                            if let Some(p) = crate::update::small(&format!("/pic/{what}"), 6 << 20).and_then(|b| win::pics::decode(Ok(&b), 900).ok()) {
-                                let _ = tx.send(p);
-                            }
-                        });
-                    } else {
-                        self.g.surprise(&d, &what);
-                    }
-                }
-            }
             Ev::Cmd(c) => {
                 if let Cmd::Settings(s) = &c {
                     crate::update::want(s.updates);
@@ -1602,12 +1553,9 @@ fn photo_buttons(p: &crate::world::Photo) -> [(f32, f32, &'static str, bool); 2]
 pub fn photo_quads(p: &crate::world::Photo, s: &mut Scene) {
     let h = p.half();
     let turn = |v: Vec2| p.c + Vec2::from_angle(p.rot).rotate(v);
-    let bare = p.bare();
-    if !bare {
-        s.under.push(Quad::new(Q::Glow, p.c + Vec2::new(2.0, 7.0), h * 1.18, [0.0, 0.0, 0.0, 0.34]).rot(p.rot));
-        s.under.push(Quad::new(Q::Card, p.c, h, [0.985, 0.98, 0.965, 1.0]).rot(p.rot));
-    }
-    let mut q = Quad::new(Q::Picture, if bare { p.c } else { turn(Vec2::new(0.0, -8.0)) }, p.size * 0.5, [1.0; 4]).rot(p.rot);
+    s.under.push(Quad::new(Q::Glow, p.c + Vec2::new(2.0, 7.0), h * 1.18, [0.0, 0.0, 0.0, 0.34]).rot(p.rot));
+    s.under.push(Quad::new(Q::Card, p.c, h, [0.985, 0.98, 0.965, 1.0]).rot(p.rot));
+    let mut q = Quad::new(Q::Picture, turn(Vec2::new(0.0, -8.0)), p.size * 0.5, [1.0; 4]).rot(p.rot);
     q.tex = p.tex;
     s.under.push(q);
     if p.hover || p.held {

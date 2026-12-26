@@ -1,5 +1,5 @@
 [Unit]
-Description=Levi's page and live link (levi.samschneider.dev)
+Description=Levi's page and updates (levi.samschneider.dev)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 User=ubuntu
 WorkingDirectory=/home/ubuntu/levi/app/server
-Environment=PORT=3219 SITE=/home/ubuntu/levi/app/site FILES=/home/ubuntu/levi/files DATA=/home/ubuntu/levi/data
+Environment=PORT=3219 SITE=/home/ubuntu/levi/app/site FILES=/home/ubuntu/levi/files
 ExecStart=/home/ubuntu/.nvm/versions/node/v22.20.0/bin/node server.js
 Restart=on-failure
 RestartSec=3
@@ -26,7 +26,7 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 TemporaryFileSystem=/home/ubuntu
 BindReadOnlyPaths=/home/ubuntu/levi/app /home/ubuntu/.nvm/versions/node/v22.20.0
-BindPaths=/home/ubuntu/levi/files /home/ubuntu/levi/data
+BindPaths=/home/ubuntu/levi/files
 
 [Install]
 WantedBy=multi-user.target

@@ -3,7 +3,7 @@ import subprocess,os,shutil,time,json,ctypes as C,ctypes.wintypes as W
 u=C.windll.user32; u.SetProcessDPIAware(); B=os.path.abspath("art/out/bye (it's & his)"); shutil.rmtree(B,ignore_errors=True); os.makedirs(B+'/data'); L=B+'\\Levi.exe'; D=B+'/data'
 shutil.copy('target/fast/Levi.exe',L); shutil.copy('art/out/run/save.json',D); open(B+'/yours.txt','w').write('leave me'); open(B+'/Levi.old','w').write('x')
 d=json.load(open(D+'/save.json')); d['wearing']={'collar':0}; json.dump(d,open(D+'/save.json','w'))
-env=dict(os.environ,LEVI_DATA=D,LEVI_LINK='ws://localhost:1/ws'); ok=lambda n,c,i='':print('ok   ' if c else 'FAIL ',n,i,flush=True)
+env=dict(os.environ,LEVI_DATA=D); ok=lambda n,c,i='':print('ok   ' if c else 'FAIL ',n,i,flush=True)
 def window(p):
     got=[]
     @C.WINFUNCTYPE(C.c_bool,W.HWND,W.LPARAM)
